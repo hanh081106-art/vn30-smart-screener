@@ -15,7 +15,7 @@ from datetime import time as dtime
 from src import config
 from src.data import collector, storage
 from src.data.cleaning import VN_TZ
-from src.data.intraday import BoGhi, ket_noi_intraday
+from src.data.intraday import BoGhi, dang_ky_toan_san, ket_noi_intraday
 from src.ssi_api.client import SSIAPIError, SSIClient
 
 log = logging.getLogger("services")
@@ -58,7 +58,9 @@ class DichVuNen:
         conn = storage.ket_noi()
         try:
             client = SSIClient(self.api_key, self.api_secret)
-            kq = collector.cap_nhat_tang_dan(client, conn)
+            def tien_do(i, n):
+                self.cap_nhat["thong_bao"] = f"Đang cập nhật dữ liệu ngày: mã {i}/{n}"
+            kq = collector.cap_nhat_tang_dan(client, conn, tien_do=tien_do)
             self.cap_nhat.update(trang_thai="xong", luc=gio_vn(), phien_moi_nhat=kq["phien_moi_nhat"],
                                  thong_bao=f"Đã cập nhật đến phiên {kq['phien_moi_nhat']} "
                                            f"({client.so_lan_goi} yêu cầu tới SSI)")
@@ -112,11 +114,14 @@ class DichVuNen:
     def _chay_mot_phien_stream(self):
         from ssi_sdk import Auth, Config, Stream      # chỉ cần khi có kết nối trực tiếp
 
-        cac_ma = storage.doc_danh_sach_ma(storage.ket_noi())
-        if not cac_ma:
+        conn_ngay = storage.ket_noi()
+        vn30 = storage.doc_danh_sach_ma(conn_ngay)
+        toan_bo = storage.doc_danh_sach_ma(conn_ngay, config.MA_TOAN_BO) or vn30
+        conn_ngay.close()
+        if not vn30:
             raise RuntimeError("Chưa có danh sách VN30 trong cơ sở dữ liệu")
         conn = ket_noi_intraday()
-        self.bo_ghi = BoGhi(conn)
+        self.bo_ghi = BoGhi(conn, ma_chi_tiet=vn30)
         self.bo_ghi.bat_dau()
 
         def khi_doi_ket_noi(ev):
@@ -135,8 +140,7 @@ class DichVuNen:
                     s.on_data = self.bo_ghi.nhan
                     s.on_connection = khi_doi_ket_noi
                     s.connect()
-                    s.subscribe_symbol(cac_ma)
-                    self.bo_ghi.su_kien("subscribe", ",".join(cac_ma))
+                    dang_ky_toan_san(s, toan_bo, self.bo_ghi.su_kien)
                     while trong_gio_giao_dich() and not self._dung.is_set():
                         time.sleep(2)
         finally:

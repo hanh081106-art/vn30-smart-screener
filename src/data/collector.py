@@ -95,18 +95,48 @@ def thu_thap_chi_so(client, conn, tu: date, den: date,
     return so_dong
 
 
-def thu_thap_gia(client, conn, cac_ma: list, tu: date, den: date) -> dict:
-    """Tải dữ liệu từng mã theo từng đoạn thời gian. Một mã lỗi không làm dừng cả quy trình."""
+def lay_danh_sach_toan_bo(client, conn) -> list:
+    """Toàn bộ cổ phiếu phổ thông (stockType = Stock, mã 3 ký tự) trên HOSE và HNX, kèm tên, ngành ICB, sàn."""
+    thong_tin = {}
+    for san in config.SAN_PHAN_TICH:
+        for d in client.securities_by_board(san):
+            ma = (d.get("symbol") or "").strip().upper()
+            if len(ma) == 3 and d.get("stockType") == "Stock":
+                thong_tin[ma] = {**d, "board": san}
+    if len(thong_tin) < 100:
+        raise SSIAPIError(f"Danh sách HOSE + HNX chỉ có {len(thong_tin)} mã - dừng lại để kiểm tra.")
+    cac_ma = sorted(thong_tin)
+    storage.luu_danh_sach_ma(conn, config.MA_TOAN_BO, cac_ma, thong_tin)
+    log.info("Toàn bộ HOSE + HNX: %d cổ phiếu (%s)", len(cac_ma),
+             ", ".join(f"{s_}: {sum(1 for v in thong_tin.values() if v['board'] == s_)}" for s_ in config.SAN_PHAN_TICH))
+    storage.ghi_nhat_ky(conn, "danh_sach_toan_bo", len(cac_ma), "OK")
+    return cac_ma
+
+
+def thu_thap_gia(client, conn, cac_ma: list, tu: date, den: date, tu_ma_moi: date = None, tien_do=None) -> dict:
+    """Tải dữ liệu từng mã theo từng đoạn thời gian. Một mã lỗi không làm dừng cả quy trình.
+
+    CHẠY TIẾP ĐƯỢC: mã đã có dữ liệu chỉ tải lại từ (phiên mới nhất của mã − SO_NGAY_LAY_LAI ngày);
+    mã chưa có dữ liệu tải từ tu_ma_moi (mặc định: tu). Dừng giữa chừng rồi chạy lại không mất phần đã tải."""
+    moi_nhat = storage.ngay_moi_nhat_tung_ma(conn)
     ket_qua = {}
     for i, ma in enumerate(cac_ma, 1):
+        if tien_do:
+            tien_do(i, len(cac_ma))
+        if ma in moi_nhat and moi_nhat[ma]:
+            bat_dau = max(tu, doc_ngay(moi_nhat[ma]) - timedelta(days=config.SO_NGAY_LAY_LAI))
+        else:
+            bat_dau = tu_ma_moi or tu
+        if bat_dau > den:
+            continue
         so_dong = 0
         try:
-            for a, b in chia_khoang_ngay(tu, den):
+            for a, b in chia_khoang_ngay(bat_dau, den):
                 tho = client.securities_summary(ngay_api(a), ngay_api(b), symbol=ma)
                 so_dong += storage.luu_gia(conn, lam_sach_danh_sach_gia(tho))
             ket_qua[ma] = so_dong
-            log.info("[%d/%d] %s: lưu %d dòng", i, len(cac_ma), ma, so_dong)
-            storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "OK", f"{tu}..{den}")
+            log.info("[%d/%d] %s: lưu %d dòng (%s → %s)", i, len(cac_ma), ma, so_dong, bat_dau, den)
+            storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "OK", f"{bat_dau}..{den}")
         except SSIBlockedError:
             storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "BI_CHAN")
             raise                                  # bị chặn thì dừng hẳn
@@ -156,21 +186,22 @@ def _lay_truong(d: dict, *goi_y):
 
 def thu_thap_master(client, conn, cac_ma: list) -> int:
     """Giá tham chiếu/trần/sàn chính thức (masterdata). KHÔNG bắt buộc: lỗi thì bảng giá dùng
-    giá trần/sàn tự tính (±7%, ghi chú rõ trên web)."""
+    giá trần/sàn tự tính (HOSE ±7%, HNX ±10%, ghi chú rõ trên web)."""
     from src.data.cleaning import chuan_hoa_ngay, sang_so
-    dong = []
-    try:
-        tho = client.get("/data/masterdata", {"board": config.SAN_MAC_DINH})
-    except SSIBlockedError:
-        raise
-    except SSIAPIError as e:
-        log.warning("Không lấy được masterdata: %s", e)
-        storage.ghi_nhat_ky(conn, "master_data", 0, "LOI", str(e))
-        return 0
+    dong, tho = [], []
+    for san in config.SAN_PHAN_TICH:
+        try:
+            tho += client.get("/data/masterdata", {"board": san})
+        except SSIBlockedError:
+            raise
+        except SSIAPIError as e:
+            log.warning("Không lấy được masterdata %s: %s", san, e)
+            storage.ghi_nhat_ky(conn, f"master_data_{san}", 0, "LOI", str(e))
     bay_gio = gio_viet_nam_hien_tai()
+    cac_ma_set = set(cac_ma)
     for d in tho:
         ma = (_lay_truong(d, "symbol") or "").upper()
-        if ma not in cac_ma:
+        if ma not in cac_ma_set:
             continue
         dong.append({"symbol": ma,
                      "trading_date": chuan_hoa_ngay(_lay_truong(d, "tradingDate", "trading_date")) or hom_nay_vn().isoformat(),
@@ -184,7 +215,7 @@ def thu_thap_master(client, conn, cac_ma: list) -> int:
     return n
 
 
-def cap_nhat_tang_dan(client, conn) -> dict:
+def cap_nhat_tang_dan(client, conn, tien_do=None) -> dict:
     """Cập nhật các phiên còn thiếu (dùng cho script hằng ngày VÀ cho web khi mở).
     Lấy lại SO_NGAY_LAY_LAI ngày gần nhất để bổ sung dữ liệu đến muộn; dòng trùng được thay thế."""
     moi_nhat = storage.ngay_moi_nhat_gia(conn)
@@ -198,8 +229,14 @@ def cap_nhat_tang_dan(client, conn) -> dict:
         tu = doc_ngay(moi_nhat) - timedelta(days=config.SO_NGAY_LAY_LAI)
     log.info("Cập nhật tăng dần %s -> %s", tu, den)
     thu_thap_chi_so(client, conn, tu, den)
-    cac_ma = lay_danh_sach_ma(client, conn)
-    thu_thap_gia(client, conn, cac_ma, tu, den)
-    thu_thap_thi_truong(client, conn, tu, den, lay_lai_tu=tu)
+    vn30 = lay_danh_sach_ma(client, conn)
+    try:
+        cac_ma = lay_danh_sach_toan_bo(client, conn)
+    except SSIAPIError as e:                      # không lấy được danh sách 2 sàn: dùng danh sách đã lưu
+        log.warning("Không làm mới được danh sách HOSE + HNX: %s", e)
+        cac_ma = storage.doc_danh_sach_ma(conn, config.MA_TOAN_BO) or vn30
+    thu_thap_gia(client, conn, cac_ma, tu, den, tu_ma_moi=doc_ngay(config.NGAY_BAT_DAU_LICH_SU), tien_do=tien_do)
+    for san in config.SAN_PHAN_TICH:
+        thu_thap_thi_truong(client, conn, tu, den, board=san, lay_lai_tu=tu)
     thu_thap_master(client, conn, cac_ma)
     return {"tu": str(tu), "den": str(den), "phien_moi_nhat": storage.ngay_moi_nhat_gia(conn)}

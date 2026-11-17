@@ -67,13 +67,14 @@ def nhan_dinh(market: pd.DataFrame, close: pd.DataFrame, ret: pd.DataFrame) -> d
                            f"(phân vị {pv_ng:.0f}% của tổng 20 phiên trong lịch sử); "
                            f"đang {'mua' if dau > 0 else 'bán'} ròng {n} phiên liên tiếp."))
 
-    # 4) Độ rộng rổ VN30: % mã trên trung bình 20 phiên của chính nó
+    # 4) Độ rộng theo xu hướng: % cổ phiếu (trong phạm vi dữ liệu) trên trung bình 20 phiên của chính nó
     tren_ma = (close.iloc[-1] > close.rolling(20, min_periods=15).mean().iloc[-1])
     co_du = close.rolling(20, min_periods=15).mean().iloc[-1].notna()
     pct_tren = tren_ma[co_du].mean() * 100 if co_du.any() else np.nan
     kq["chi_tiet"]["pct_tren_ma20"] = pct_tren
-    kq["tin_hieu"].append(("Rổ VN30", 1 if pct_tren > 50 else -1,
-                           f"{pct_tren:.0f}% số mã VN30 đang trên đường TB 20 phiên của chính nó."))
+    kq["tin_hieu"].append(("Cổ phiếu", 1 if pct_tren > 50 else -1,
+                           f"{pct_tren:.0f}% số cổ phiếu ({int(co_du.sum())} mã đủ dữ liệu) đang trên đường TB 20 phiên "
+                           f"của chính nó."))
 
     # Thanh khoản (thông tin, không tính điểm: thanh khoản cao có thể do mua hoặc bán mạnh)
     ty_so_tk = m["match_value"] / m["match_value"].shift(1).rolling(20).mean()
@@ -81,7 +82,7 @@ def nhan_dinh(market: pd.DataFrame, close: pd.DataFrame, ret: pd.DataFrame) -> d
     kq["thanh_khoan"] = (f"Giá trị khớp lệnh bằng {ty_so_tk.iloc[-1]:.2f} lần TB 20 phiên trước "
                          f"(cao hơn {pv_tk:.0f}% số phiên trong lịch sử).")
 
-    # Rủi ro chung của rổ: biến động EWMA bình quân 30 mã so với lịch sử
+    # Rủi ro chung: biến động EWMA bình quân các mã so với lịch sử
     ewma = kd.ewma_vol(ret).mean(axis=1) * np.sqrt(250)
     pv_rr = phan_vi(ewma, ewma.iloc[-1])
     kq["rui_ro_ro"] = {"gia_tri": float(ewma.iloc[-1]), "phan_vi": pv_rr}

@@ -1,6 +1,11 @@
 """Bộ ghi dữ liệu trong phiên từ WebSocket SSI -> data/intraday.db
 
 Đáp ứng yêu cầu đề (Mục 4): "ít nhất 01 luồng WebSocket có lưu trữ dữ liệu".
+Phạm vi: toàn bộ HOSE + HNX (subscribe_board). Để dung lượng hợp lý:
+- MỌI mã: nến 1 phút (trade_minute), sổ lệnh cuối mỗi phút (quote_minute), trạng thái mới nhất
+  (quote_latest, room_latest) - đủ cho bảng giá và biểu đồ phút.
+- Rổ VN30: thêm sổ lệnh từng giây (quotes), từng lệnh khớp (trades), room (rooms) - phục vụ kiểm định H1
+  đã đăng ký trước.
 - Nhận 3 loại thông điệp: sổ lệnh (quote), lệnh khớp (trade), room khối ngoại (room).
 - Callback của SDK chạy ở luồng riêng -> chỉ đẩy vào hàng đợi; một luồng ghi riêng lưu
   xuống SQLite mỗi giây (không làm nghẽn luồng nhận dữ liệu).
@@ -12,6 +17,8 @@ import logging
 import queue
 import sqlite3
 import threading
+
+import pandas as pd
 from datetime import datetime
 
 from src import config
@@ -43,6 +50,26 @@ CREATE TABLE IF NOT EXISTS rooms (
     total_room REAL, current_room REAL, buy_quantity REAL, buy_value REAL,
     sell_quantity REAL, sell_value REAL,
     PRIMARY KEY (symbol, trading_time)
+);
+CREATE TABLE IF NOT EXISTS quote_latest (
+    symbol TEXT PRIMARY KEY, trading_time TEXT, recv_time TEXT,
+    {_COT_QUOTE_SQL}
+);
+CREATE TABLE IF NOT EXISTS quote_minute (
+    symbol TEXT NOT NULL, minute TEXT NOT NULL, trading_time TEXT,
+    {_COT_QUOTE_SQL},
+    PRIMARY KEY (symbol, minute)                -- trạng thái sổ lệnh cuối cùng của mỗi phút
+);
+CREATE TABLE IF NOT EXISTS trade_minute (
+    symbol TEXT NOT NULL, minute TEXT NOT NULL,
+    open REAL, high REAL, low REAL, close REAL,
+    volume REAL, buy_volume REAL, sell_volume REAL,      -- KL khớp trong phút; bên mua/bán chủ động
+    total_volume REAL, avg REAL, day_high REAL, day_low REAL, last_qty REAL, last_time TEXT,
+    PRIMARY KEY (symbol, minute)
+);
+CREATE TABLE IF NOT EXISTS room_latest (
+    symbol TEXT PRIMARY KEY, trading_time TEXT,
+    total_room REAL, current_room REAL, buy_quantity REAL, buy_value REAL, sell_quantity REAL, sell_value REAL
 );
 CREATE TABLE IF NOT EXISTS stream_events (
     recv_time TEXT, event TEXT, detail TEXT
@@ -131,20 +158,37 @@ def phan_tich_thong_diep(msg, recv_time: str = None):
     return None, f"loai_khac:{loai}"
 
 
-class BoGhi:
-    """Nhận thông điệp (từ luồng của SDK) và ghi xuống SQLite theo lô mỗi giây."""
+def phut_cua(trading_time_iso: str) -> str:
+    """'2026-11-17T10:43:08.986+07:00' -> '2026-11-17T10:43' (phút giờ VN)."""
+    return trading_time_iso[:16]
 
-    def __init__(self, conn: sqlite3.Connection):
+
+class BoGhi:
+    """Nhận thông điệp (luồng của SDK) và ghi xuống SQLite theo lô mỗi giây.
+
+    ma_chi_tiet: tập mã được lưu chi tiết từng giây/từng lệnh (VN30, cho H1). Các mã còn lại chỉ lưu nến phút
+    và trạng thái mới nhất. Chống trùng lệnh khớp khi kết nối lại: KL lũy kế (total_volume) của một mã chỉ tăng,
+    nên lệnh có KL lũy kế <= mức đã ghi nhận là lệnh trùng và bị bỏ qua khi cộng vào nến phút."""
+
+    def __init__(self, conn: sqlite3.Connection, ma_chi_tiet=None):
         self.conn = conn
+        self.ma_chi_tiet = set(ma_chi_tiet) if ma_chi_tiet is not None else None   # None = chi tiết cho mọi mã
         self.hang_doi = queue.Queue()
-        self.dem = {"quotes": 0, "trades": 0, "rooms": 0, "bo_qua": 0}
+        self.dem = {"quotes": 0, "trades": 0, "rooms": 0, "nen_phut": 0, "bo_qua": 0}
         self.ly_do_bo_qua = {}
         self.lan_cuoi_nhan = None
+        self._khoa = threading.Lock()
+        self._quote_latest, self._quote_minute, self._room_latest, self._nen = {}, {}, {}, {}
+        self._ban = {"quote_latest": set(), "quote_minute": set(), "room_latest": set(), "trade_minute": set()}
+        self._kl_luy_ke = {}
         self._dung = threading.Event()
         self._luong = threading.Thread(target=self._vong_ghi, daemon=True)
 
     def bat_dau(self):
         self._luong.start()
+
+    def _chi_tiet(self, ma):
+        return self.ma_chi_tiet is None or ma in self.ma_chi_tiet
 
     def nhan(self, msg):
         bang, dong = phan_tich_thong_diep(msg)
@@ -154,11 +198,55 @@ class BoGhi:
                 self.ly_do_bo_qua[dong] = self.ly_do_bo_qua.get(dong, 0) + 1
             return
         self.lan_cuoi_nhan = dong["recv_time"]
-        self.hang_doi.put((bang, dong))
+        ma, phut = dong["symbol"], phut_cua(dong["trading_time"])
+        with self._khoa:
+            if bang == "quotes":
+                self._quote_latest[ma] = dong
+                self._ban["quote_latest"].add(ma)
+                self._quote_minute[(ma, phut)] = {**{k: v for k, v in dong.items() if k != "recv_time"},
+                                                  "minute": phut}
+                self._ban["quote_minute"].add((ma, phut))
+            elif bang == "rooms":
+                self._room_latest[ma] = {k: v for k, v in dong.items() if k != "recv_time"}
+                self._ban["room_latest"].add(ma)
+            elif bang == "trades":
+                self._cap_nhat_nen(ma, phut, dong)
+        if self._chi_tiet(ma):
+            self.hang_doi.put((bang, dong))
+
+    def _cap_nhat_nen(self, ma, phut, d):
+        tv = d.get("total_volume")
+        if tv is not None:
+            if tv <= self._kl_luy_ke.get(ma, -1):
+                return                                   # lệnh trùng (gửi lại khi kết nối lại)
+            self._kl_luy_ke[ma] = tv
+        gia, kl = d["price"], d["quantity"]
+        n = self._nen.get((ma, phut))
+        if n is None:
+            n = {"symbol": ma, "minute": phut, "open": gia, "high": gia, "low": gia, "close": gia,
+                 "volume": 0.0, "buy_volume": 0.0, "sell_volume": 0.0}
+            self._nen[(ma, phut)] = n
+        n["high"], n["low"], n["close"] = max(n["high"], gia), min(n["low"], gia), gia
+        n["volume"] += kl
+        if d.get("side") == "B":
+            n["buy_volume"] += kl
+        elif d.get("side") == "S":
+            n["sell_volume"] += kl
+        n.update(total_volume=tv, avg=d.get("avg"), day_high=d.get("high"), day_low=d.get("low"),
+                 last_qty=kl, last_time=d["trading_time"])
+        self._ban["trade_minute"].add((ma, phut))
 
     def su_kien(self, ten: str, chi_tiet: str = ""):
         self.hang_doi.put(("stream_events", {"recv_time": gio_viet_nam_hien_tai(),
                                              "event": ten, "detail": chi_tiet[:500]}))
+
+    def _ghi(self, bang, cac_dong, lenh):
+        if not cac_dong:
+            return
+        cot = list(cac_dong[0].keys())
+        self.conn.executemany(
+            f"{lenh} INTO {bang} ({', '.join(cot)}) VALUES ({', '.join('?' * len(cot))})",
+            [tuple(d.get(c) for c in cot) for d in cac_dong])
 
     def _ghi_lo(self):
         lo = {}
@@ -168,17 +256,31 @@ class BoGhi:
             except queue.Empty:
                 break
             lo.setdefault(bang, []).append(dong)
+        with self._khoa:
+            tong_hop = {
+                "quote_latest": [self._quote_latest[k] for k in self._ban["quote_latest"]],
+                "quote_minute": [self._quote_minute[k] for k in self._ban["quote_minute"]],
+                "room_latest": [self._room_latest[k] for k in self._ban["room_latest"]],
+                "trade_minute": [dict(self._nen[k]) for k in self._ban["trade_minute"]],
+            }
+            for k in self._ban:
+                self._ban[k] = set()
+            # dọn bộ nhớ: chỉ giữ nến / sổ lệnh của 3 phút gần nhất (phần cũ đã ghi xuống đĩa)
+            if self._nen:
+                moi_nhat = max(k[1] for k in self._nen)
+                gioi_han = (pd.Timestamp(moi_nhat) - pd.Timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M")
+                self._nen = {k: v for k, v in self._nen.items() if k[1] >= gioi_han}
+                self._quote_minute = {k: v for k, v in self._quote_minute.items() if k[1] >= gioi_han}
         for bang, cac_dong in lo.items():
-            cot = list(cac_dong[0].keys())
-            lenh = "INSERT OR REPLACE" if bang in ("quotes", "rooms") else "INSERT OR IGNORE"
-            if bang == "stream_events":
-                lenh = "INSERT"
-            self.conn.executemany(
-                f"{lenh} INTO {bang} ({', '.join(cot)}) VALUES ({', '.join('?' * len(cot))})",
-                [tuple(d[c] for c in cot) for d in cac_dong])
+            lenh = {"quotes": "INSERT OR REPLACE", "rooms": "INSERT OR REPLACE",
+                    "trades": "INSERT OR IGNORE", "stream_events": "INSERT"}[bang]
+            self._ghi(bang, cac_dong, lenh)
             if bang in self.dem:
                 self.dem[bang] += len(cac_dong)
-        if lo:
+        for bang, cac_dong in tong_hop.items():
+            self._ghi(bang, cac_dong, "INSERT OR REPLACE")
+        self.dem["nen_phut"] += len(tong_hop["trade_minute"])
+        if lo or any(tong_hop.values()):
             self.conn.commit()
 
     def _vong_ghi(self):
@@ -193,3 +295,52 @@ class BoGhi:
     def dung(self):
         self._dung.set()
         self._luong.join(timeout=5)
+
+
+def dung_bang_phut_tu_du_lieu_cu(conn) -> int:
+    """Dữ liệu ghi bằng phiên bản cũ (chỉ có quotes/trades của VN30): dựng nến phút và sổ lệnh cuối phút
+    để giao diện mới hiển thị được. Chỉ dựng cho (mã, phút) chưa có trong bảng mới; không tạo dữ liệu mới."""
+    t = pd.read_sql_query("""SELECT * FROM trades t WHERE NOT EXISTS (SELECT 1 FROM trade_minute m
+                             WHERE m.symbol = t.symbol AND m.minute = substr(t.trading_time, 1, 16))""", conn)
+    n = 0
+    if not t.empty:
+        t["minute"] = t["trading_time"].str[:16]
+        t = t.sort_values(["symbol", "trading_time"])
+        g = t.groupby(["symbol", "minute"])
+        nen = pd.DataFrame({
+            "open": g["price"].first(), "high": g["price"].max(), "low": g["price"].min(), "close": g["price"].last(),
+            "volume": g["quantity"].sum(),
+            "buy_volume": t[t["side"] == "B"].groupby(["symbol", "minute"])["quantity"].sum(),
+            "sell_volume": t[t["side"] == "S"].groupby(["symbol", "minute"])["quantity"].sum(),
+            "total_volume": g["total_volume"].last(), "avg": g["avg"].last(), "day_high": g["high"].last(),
+            "day_low": g["low"].last(), "last_qty": g["quantity"].last(), "last_time": g["trading_time"].last(),
+        }).fillna({"buy_volume": 0, "sell_volume": 0}).reset_index()
+        nen.to_sql("trade_minute", conn, if_exists="append", index=False)
+        n += len(nen)
+    q = pd.read_sql_query("""SELECT * FROM quotes q WHERE NOT EXISTS (SELECT 1 FROM quote_minute m
+                             WHERE m.symbol = q.symbol AND m.minute = substr(q.trading_time, 1, 16))""", conn)
+    if not q.empty:
+        q["minute"] = q["trading_time"].str[:16]
+        cuoi = q.sort_values("trading_time").groupby(["symbol", "minute"]).tail(1)
+        cuoi.drop(columns=["recv_time"]).to_sql("quote_minute", conn, if_exists="append", index=False)
+        n += len(cuoi)
+    conn.commit()
+    return n
+
+
+def dang_ky_toan_san(streaming, cac_ma_du_phong: list, ghi_su_kien=None) -> str:
+    """Đăng ký nhận dữ liệu toàn sàn HOSE + HNX. Cách 1: subscribe_board (đã kiểm chứng 17/11/2026).
+    Nếu lỗi: đăng ký theo danh sách mã, mỗi lần 100 mã."""
+    import time as _t
+    try:
+        from ssi_sdk.enums import Board
+        streaming.subscribe_board([Board.HOSE, Board.HNX])
+        cach = "subscribe_board HOSE+HNX"
+    except Exception as e:                      # noqa: BLE001 - mọi lỗi đều chuyển sang cách dự phòng
+        for i in range(0, len(cac_ma_du_phong), 100):
+            streaming.subscribe_symbol(cac_ma_du_phong[i:i + 100])
+            _t.sleep(0.3)
+        cach = f"subscribe_symbol {len(cac_ma_du_phong)} mã (subscribe_board lỗi: {e!r})"
+    if ghi_su_kien:
+        ghi_su_kien("subscribe", cach)
+    return cach

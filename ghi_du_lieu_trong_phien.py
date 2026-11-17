@@ -1,4 +1,5 @@
-"""CHẠY TRONG GIỜ GIAO DỊCH: ghi liên tục sổ lệnh, lệnh khớp, room ngoại của rổ VN30 qua WebSocket.
+"""CHẠY TRONG GIỜ GIAO DỊCH: ghi dữ liệu WebSocket toàn sàn HOSE + HNX (nến phút, sổ lệnh, room ngoại);
+riêng rổ VN30 lưu thêm sổ lệnh từng giây và từng lệnh khớp (phục vụ kiểm định H1).
 
 Cách chạy (trước hoặc trong phiên, ví dụ 8h50):
     python ghi_du_lieu_trong_phien.py
@@ -18,7 +19,7 @@ from dotenv import load_dotenv
 from src import config
 from src.data import storage
 from src.data.cleaning import VN_TZ
-from src.data.intraday import BoGhi, ket_noi_intraday
+from src.data.intraday import BoGhi, dang_ky_toan_san, ket_noi_intraday
 
 def main():
     p = argparse.ArgumentParser(description="Ghi dữ liệu trong phiên qua WebSocket SSI")
@@ -34,13 +35,16 @@ def main():
         print("Chưa cài thư viện ssi-sdk. Chạy: pip install -r requirements.txt")
         sys.exit(1)
 
-    cac_ma = storage.doc_danh_sach_ma(storage.ket_noi())
-    if not cac_ma:
+    conn_ngay = storage.ket_noi()
+    vn30 = storage.doc_danh_sach_ma(conn_ngay)
+    toan_bo = storage.doc_danh_sach_ma(conn_ngay, config.MA_TOAN_BO) or vn30
+    conn_ngay.close()
+    if not vn30:
         print("Chưa có danh sách VN30. Hãy chạy: python thu_thap_lich_su.py")
         sys.exit(1)
 
     conn = ket_noi_intraday()
-    bo_ghi = BoGhi(conn)
+    bo_ghi = BoGhi(conn, ma_chi_tiet=vn30)
     bo_ghi.bat_dau()
 
     def khi_doi_ket_noi(ev):
@@ -58,9 +62,8 @@ def main():
                 s.on_data = bo_ghi.nhan
                 s.on_connection = khi_doi_ket_noi
                 s.connect()
-                s.subscribe_symbol(cac_ma)
-                log.info("Đang ghi %d mã: %s", len(cac_ma), ", ".join(cac_ma))
-                bo_ghi.su_kien("subscribe", ",".join(cac_ma))
+                cach = dang_ky_toan_san(s, toan_bo, bo_ghi.su_kien)
+                log.info("Đăng ký: %s · lưu chi tiết từng giây cho %d mã VN30", cach, len(vn30))
                 while True:
                     time.sleep(15)
                     bay_gio = datetime.now(VN_TZ)

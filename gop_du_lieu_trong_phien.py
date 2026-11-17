@@ -17,11 +17,25 @@ NGUON = config.GOC / "du_lieu_tai_ve"
 def gop(file_nguon: Path, dich: sqlite3.Connection) -> dict:
     dem = {}
     dich.execute("ATTACH DATABASE ? AS nguon", (str(file_nguon),))
+    co_san = {r[0] for r in dich.execute("SELECT name FROM nguon.sqlite_master WHERE type = 'table'")}
     for bang, lenh in [("quotes", "INSERT OR IGNORE"), ("trades", "INSERT OR IGNORE"),
-                       ("rooms", "INSERT OR IGNORE"), ("stream_events", "INSERT")]:
+                       ("rooms", "INSERT OR IGNORE"), ("stream_events", "INSERT"),
+                       ("trade_minute", "UPSERT"), ("quote_minute", "UPSERT"),
+                       ("quote_latest", "UPSERT"), ("room_latest", "UPSERT")]:
+        if bang not in co_san:                    # file ghi bằng phiên bản cũ chưa có bảng này
+            continue
         truoc = dich.execute(f"SELECT COUNT(*) FROM main.{bang}").fetchone()[0]
         cot = [r[1] for r in dich.execute(f"PRAGMA main.table_info({bang})")]
-        dich.execute(f"{lenh} INTO main.{bang} ({','.join(cot)}) SELECT {','.join(cot)} FROM nguon.{bang}")
+        if lenh == "UPSERT":
+            # Hai bộ ghi cùng chạy (web + GitHub): giữ bản ĐẦY ĐỦ / MỚI HƠN thay vì ghi đè mù quáng
+            khoa = ["symbol"] if bang in ("quote_latest", "room_latest") else ["symbol", "minute"]
+            uu_tien = "total_volume" if bang == "trade_minute" else "trading_time"
+            cap_nhat = ", ".join(f"{c} = excluded.{c}" for c in cot if c not in khoa)
+            dich.execute(f"""INSERT INTO main.{bang} ({','.join(cot)}) SELECT {','.join(cot)} FROM nguon.{bang} WHERE true
+                             ON CONFLICT ({','.join(khoa)}) DO UPDATE SET {cap_nhat}
+                             WHERE excluded.{uu_tien} > main.{bang}.{uu_tien}""")
+        else:
+            dich.execute(f"{lenh} INTO main.{bang} ({','.join(cot)}) SELECT {','.join(cot)} FROM nguon.{bang}")
         dem[bang] = dich.execute(f"SELECT COUNT(*) FROM main.{bang}").fetchone()[0] - truoc
     dich.commit()
     dich.execute("DETACH DATABASE nguon")

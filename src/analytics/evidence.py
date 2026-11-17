@@ -70,3 +70,33 @@ def bang_chung_v1(close, diem, chi_so, lich) -> dict:
     trong, ngoai = bt.chia_mau(kq)
     return {"chi_tiet": kq, "toan_ky": bt.tom_tat(kq), "trong_mau": bt.tom_tat(trong),
             "ngoai_mau": bt.tom_tat(ngoai)}
+
+
+def bang_chung_h4(nt: dict, diem: pd.DataFrame, close: pd.DataFrame, lich: list, so_ma: int) -> dict:
+    """H4 (đăng ký trước, docs/ke_hoach_kiem_dinh_H4.md): áp NGUYÊN mô hình lên các mã ngoài VN30.
+    H4a: IC của điểm 5 nhân tố với lợi suất 5 phiên tới; mô tả thêm nhóm 20% cao nhất / thấp nhất.
+    H4b: IC của EWMA với rủi ro thực tế 5 phiên tới; trùng nhóm 20% rủi ro nhất."""
+    if so_ma < 50:
+        return {"du_du_lieu": False, "so_ma": so_ma}
+    kq = bt.chay_backtest(close, diem, pd.Series(dtype=float), lich, top_n=0.2)
+    if kq.empty:
+        return {"du_du_lieu": False, "so_ma": so_ma}
+    _, cuoi = bt.chia_mau(kq)
+    tk_a, tk_a_cuoi = bt.thong_ke_ic(kq["ic"]), bt.thong_ke_ic(cuoi["ic"])
+    chenh = kq["top"] - kq["bottom"]
+    vol20 = nt["rui_ro"] / np.sqrt(config.SO_PHIEN_MOT_NAM)
+    h2 = kd.kiem_dinh_h2(nt["_ret"], vol20, lich, so_top=0.2)
+    dau, sau = bt.chia_mau(h2)
+    tk_b_dau, tk_b_sau = bt.thong_ke_ic(dau["ic_ewma"]), bt.thong_ke_ic(sau["ic_ewma"])
+    return {
+        "du_du_lieu": True, "so_ma": so_ma, "so_ma_tb_moi_ky": float(kq["so_ma"].mean()),
+        "a": tk_a, "a_cuoi": tk_a_cuoi,
+        "a_dat": bool(tk_a["ic_tb"] > 0 and tk_a["t_stat"] >= 2),
+        "chenh_nhom_tb": float(chenh.mean()), "chenh_nhom_t": float(chenh.mean() / (chenh.std() / np.sqrt(len(chenh)))),
+        "nhom_cao_sau_phi_tb": float(kq["top_sau_phi"].mean()), "ca_ro_tb": float(kq["ca_ro"].mean()),
+        "b_dau": tk_b_dau, "b_sau": tk_b_sau,
+        "b_dat": bool(tk_b_dau["ic_tb"] > 0 and tk_b_dau["t_stat"] >= 2 and tk_b_sau["ic_tb"] > 0 and tk_b_sau["t_stat"] >= 2),
+        "trung_nhom": float(h2["trung_top5_ewma"].mean()), "co_nhom": float(h2["so_top_ewma"].mean()),
+        "ngau_nhien_nhom": float((h2["so_top_ewma"] ** 2 / h2["so_ma_ewma"]).mean()),
+        "chi_tiet_a": kq, "chi_tiet_b": h2,
+    }

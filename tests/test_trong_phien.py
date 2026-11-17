@@ -86,3 +86,59 @@ def test_gop_nhieu_file_khong_trung(tmp_path):
     g.gop(b, dich)
     assert dich.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 1
     assert dich.execute("SELECT COUNT(*) FROM quotes").fetchone()[0] == 1
+
+
+def test_nen_phut_va_chong_trung_theo_kl_luy_ke():
+    conn = ket_noi_intraday(":memory:")
+    bg = BoGhi(conn, ma_chi_tiet={"FPT"})
+    t1 = TradeMessage("2026/11/17 10:43:01", "HPG", 20950, 300, "B", 4_534_200)
+    t2 = TradeMessage("2026/11/17 10:43:30", "HPG", 21000, 100, "S", 4_534_300)
+    t3 = TradeMessage("2026/11/17 10:44:05", "HPG", 20900, 200, "B", 4_534_500)
+    for m in (t1, t2, t1, t3):            # t1 bị gửi lại (kết nối lại) -> không cộng 2 lần
+        bg.nhan(m)
+    bg._ghi_lo()
+    n = conn.execute("SELECT open, high, low, close, volume, buy_volume, sell_volume, total_volume "
+                     "FROM trade_minute WHERE symbol='HPG' AND minute='2026-11-17T10:43'").fetchone()
+    assert n == (20950, 21000, 20950, 21000, 400, 300, 100, 4_534_300)
+    assert conn.execute("SELECT volume FROM trade_minute WHERE minute='2026-11-17T10:44'").fetchone()[0] == 200
+    # HPG không thuộc nhóm chi tiết -> không có trong bảng trades từng lệnh
+    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
+
+
+def test_gop_giu_ban_day_du_hon(tmp_path):
+    import gop_du_lieu_trong_phien as g
+    a, b = tmp_path / "a.db", tmp_path / "b.db"
+    for f, tv, vol in [(a, 1000, 50), (b, 1200, 70)]:
+        c = ket_noi_intraday(f)
+        c.execute("INSERT INTO trade_minute (symbol, minute, close, volume, total_volume) VALUES ('AAA', '2026-11-17T10:00', 1, ?, ?)", (vol, tv))
+        c.commit()
+        c.close()
+    dich = ket_noi_intraday(tmp_path / "d.db")
+    g.gop(b, dich)
+    g.gop(a, dich)                       # bản kém đầy đủ hơn gộp sau không được ghi đè
+    assert dich.execute("SELECT volume, total_volume FROM trade_minute").fetchone() == (70, 1200)
+
+
+@dataclass
+class ForeignRoomMessage:
+    trading_time: str
+    symbol: str
+    total_room: float
+    current_room: float
+    buy_quantity: float
+    buy_value: float
+    sell_quantity: float
+    sell_value: float
+
+
+def test_room_va_so_lenh_moi_nhat_cho_moi_ma():
+    """Mã ngoài nhóm chi tiết vẫn có trạng thái mới nhất (sổ lệnh, room) và sổ lệnh cuối mỗi phút."""
+    conn = ket_noi_intraday(":memory:")
+    bg = BoGhi(conn, ma_chi_tiet=set())
+    bg.nhan(ForeignRoomMessage("2026/11/17 10:43:00", "HPG", 4137052614, 2292789000, 667301, 13968320950, 750800, 15713070000))
+    bg.nhan(Q_FPT)
+    bg._ghi_lo()
+    assert conn.execute("SELECT current_room FROM room_latest WHERE symbol='HPG'").fetchone()[0] == 2292789000
+    assert conn.execute("SELECT bidv1 FROM quote_latest WHERE symbol='FPT'").fetchone()[0] == 88500
+    assert conn.execute("SELECT minute FROM quote_minute WHERE symbol='FPT'").fetchone()[0] == "2026-11-17T10:43"
+    assert conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] == 0          # không lưu chi tiết

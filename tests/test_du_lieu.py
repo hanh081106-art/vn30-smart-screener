@@ -153,6 +153,9 @@ def test_khong_luu_phien_do_dang_truoc_15h(monkeypatch):
         def index_summary(self, board, ngay):
             return []
 
+        def securities_by_board(self, board):
+            return [{"symbol": f"{'A' if board == 'HOSE' else 'B'}{i:02d}", "stockType": "Stock"} for i in range(60)]
+
     for gio, ky_vong in [(10, "2026/11/16"), (16, "2026/11/17")]:
         class GioGia(_dt):
             @classmethod
@@ -164,3 +167,33 @@ def test_khong_luu_phien_do_dang_truoc_15h(monkeypatch):
         storage.luu_gia(conn, lam_sach_danh_sach_gia([FPT_20261109]))
         collector.cap_nhat_tang_dan(KhachGia(), conn)
         assert max(goi) == ky_vong
+
+
+def test_danh_sach_toan_bo_chi_lay_co_phieu_pho_thong():
+    from src.data import collector
+
+    class K:
+        def securities_by_board(self, board):
+            ds = [{"symbol": f"{'A' if board == 'HOSE' else 'B'}{i:02d}", "stockType": "Stock", "icbName": "Ngành X"} for i in range(60)]
+            ds += [{"symbol": "E1VFVN30", "stockType": "ETF"}, {"symbol": "CFPT2401", "stockType": "CW"}]
+            return ds
+    conn = storage.ket_noi(":memory:")
+    ma = collector.lay_danh_sach_toan_bo(K(), conn)
+    assert len(ma) == 120 and "E1VFVN30" not in ma and "CFPT2401" not in ma
+    assert conn.execute("SELECT COUNT(DISTINCT board) FROM universe WHERE index_code = 'TOAN_BO'").fetchone()[0] == 2
+
+
+def test_tai_tiep_khong_tai_lai_phan_da_co():
+    """Mã đã có dữ liệu chỉ tải lại từ (phiên mới nhất − 7 ngày); mã mới tải từ đầu."""
+    from src.data import collector
+    goi = {}
+
+    class K:
+        def securities_summary(self, tu, den, symbol=None, index=None, page_size=100):
+            goi.setdefault(symbol, []).append(tu)
+            return []
+    conn = storage.ket_noi(":memory:")
+    storage.luu_gia(conn, lam_sach_danh_sach_gia([FPT_20261109]))      # FPT đã có đến 2026-11-09
+    collector.thu_thap_gia(K(), conn, ["FPT", "NEW"], date(2025, 5, 1), date(2026, 11, 16))
+    assert goi["FPT"][0] == "2026/11/02"
+    assert goi["NEW"][0] == "2025/05/01" and len(goi["NEW"]) >= 4

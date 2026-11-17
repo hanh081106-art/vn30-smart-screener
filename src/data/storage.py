@@ -41,10 +41,11 @@ CREATE TABLE IF NOT EXISTS market_daily (
     PRIMARY KEY (board, trading_date)
 );
 CREATE TABLE IF NOT EXISTS universe (
-    index_code TEXT NOT NULL,
+    index_code TEXT NOT NULL,            -- 'VN30' hoặc 'TOAN_BO' (toàn bộ HOSE + HNX)
     symbol TEXT NOT NULL,
     company_name TEXT,
     icb_name TEXT,
+    board TEXT,                          -- sàn niêm yết
     updated_at TEXT,
     PRIMARY KEY (index_code, symbol)
 );
@@ -72,7 +73,17 @@ def ket_noi(duong_dan=None) -> sqlite3.Connection:
         duong_dan.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(duong_dan), check_same_thread=False, timeout=30)
     conn.executescript(SCHEMA)
+    _nang_cap(conn)
     return conn
+
+
+def _nang_cap(conn) -> None:
+    """Nâng cấp CSDL tạo bởi phiên bản cũ (thêm cột mới, không mất dữ liệu)."""
+    cot = {r[1] for r in conn.execute("PRAGMA table_info(universe)")}
+    if "board" not in cot:
+        conn.execute("ALTER TABLE universe ADD COLUMN board TEXT")
+        conn.execute("UPDATE universe SET board = 'HOSE' WHERE index_code = 'VN30'")
+        conn.commit()
 
 
 def _ghi_nhieu(conn, bang: str, cac_dong: list) -> int:
@@ -110,6 +121,7 @@ def luu_danh_sach_ma(conn, index_code: str, cac_ma: list, thong_tin: dict = None
     dong = [{"index_code": index_code, "symbol": m,
              "company_name": thong_tin.get(m, {}).get("symbolNameVi"),
              "icb_name": thong_tin.get(m, {}).get("icbName"),
+             "board": thong_tin.get(m, {}).get("board"),
              "updated_at": bay_gio} for m in cac_ma]
     return _ghi_nhieu(conn, "universe", dong)
 
@@ -123,6 +135,10 @@ def ghi_nhat_ky(conn, task: str, rows: int, status: str, note: str = "") -> None
 def doc_danh_sach_ma(conn, index_code: str = config.CHI_SO_MAC_DINH) -> list:
     return [r[0] for r in conn.execute(
         "SELECT symbol FROM universe WHERE index_code = ? ORDER BY symbol", (index_code,))]
+
+
+def ngay_moi_nhat_tung_ma(conn) -> dict:
+    return dict(conn.execute("SELECT symbol, MAX(trading_date) FROM stock_daily GROUP BY symbol").fetchall())
 
 
 def ngay_moi_nhat_gia(conn):

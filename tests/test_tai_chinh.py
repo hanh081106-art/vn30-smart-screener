@@ -170,3 +170,25 @@ def test_h3_chi_dung_ic_cua_ky_da_ket_thuc():
         t = vi_tri[r["ngay_tin_hieu"]]
         so_ky_da_xong = sum(1 for s in tin_hieu if vi_tri[s] + 6 <= t)
         assert r["so_ky_qua_khu"] == min(26, so_ky_da_xong)
+
+
+def test_h4_chay_duoc_va_dung_nhom_20pct():
+    """Dữ liệu MÔ PHỎNG 60 mã x 120 phiên chỉ để kiểm tra quy trình H4 chạy đúng (không dùng để báo cáo)."""
+    from src.analytics.evidence import bang_chung_h4
+    stock, lich = du_lieu_mo_phong(so_ma=60, so_phien=120, seed=3)
+    lich = [f"d{i:03d}" for i in range(120)]
+    stock["trading_date"] = stock.groupby("symbol").cumcount().map(lambda i: lich[i])
+    nt = tinh_nhan_to(tao_bang(stock, lich))
+    kq = tinh_diem(nt, config.BO_TRONG_SO["Cân bằng"])
+    h4 = bang_chung_h4(nt, kq["diem"], tao_bang(stock, lich)["close"], lich, 60)
+    assert h4["du_du_lieu"]
+    assert h4["co_nhom"] == 12                         # 20% của 60 mã
+    assert -1 <= h4["a"]["ic_tb"] <= 1 and -1 <= h4["b_dau"]["ic_tb"] <= 1
+
+
+def test_hang_trong_nganh():
+    from src.finance.scoring import them_hang_nganh
+    bx = pd.DataFrame({"diem": [1.0, 0.5, 2.0, np.nan]}, index=["A", "B", "C", "D"])
+    r = them_hang_nganh(bx, pd.Series({"A": "Ngân hàng", "B": "Ngân hàng", "C": "Thép", "D": "Thép"}))
+    assert r.loc["A", "hang_nganh"] == 1 and r.loc["B", "hang_nganh"] == 2 and r.loc["C", "hang_nganh"] == 1
+    assert r.loc["C", "so_ma_nganh"] == 1 and pd.isna(r.loc["D", "hang_nganh"])

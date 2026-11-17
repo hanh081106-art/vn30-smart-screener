@@ -25,7 +25,7 @@ def danh_gia(ic: pd.Series, ten: str) -> dict:
 def main():
     THU_MUC.mkdir(exist_ok=True)
     conn = storage.ket_noi()
-    du_lieu = doc_du_lieu(conn)
+    du_lieu = doc_du_lieu(conn, "VN30")   # phạm vi đã đăng ký trước cho V1-H3
     lich = du_lieu["lich"]
     tt = tinh_toan(du_lieu, config.BO_TRONG_SO["Cân bằng"])
     nt, kq = tt["nt"], tt["kq"]
@@ -57,6 +57,28 @@ def main():
     print("\n Trọng số trung bình theo thời gian (dấu âm = nhân tố bị đảo chiều):")
     print(trong_so[[c for c in trong_so.columns if c in config.BO_TRONG_SO['Cân bằng']]].describe()
           .loc[["mean", "min", "max"]].round(3).to_string())
+
+    # ---------- H4: kiểm định ngoài mẫu theo mặt cắt (mã ngoài VN30) ----------
+    print("\n=========== H4: NGOÀI MẪU THEO MẶT CẮT (HOSE + HNX, TRỪ VN30) ===========")
+    from src.analytics.evidence import bang_chung_h4
+    du4 = doc_du_lieu(conn, "NGOAI_VN30")
+    so_ma = du4["stock"]["symbol"].nunique()
+    if so_ma < 50:
+        print(f" Chưa đủ dữ liệu ({so_ma} mã ngoài VN30). Hãy chạy: python thu_thap_lich_su.py")
+    else:
+        tt4 = tinh_toan(du4, config.BO_TRONG_SO["Cân bằng"])
+        h4 = bang_chung_h4(tt4["nt"], tt4["kq"]["diem"], tt4["bang"]["close"], du4["lich"], so_ma)
+        print(f" {so_ma} mã; bình quân {h4['so_ma_tb_moi_ky']:.0f} mã đủ điều kiện mỗi kỳ")
+        a, ac = h4["a"], h4["a_cuoi"]
+        print(f" H4a  IC = {a['ic_tb']:+.3f}  t = {a['t_stat']:+.2f}  (1/3 cuối: {ac['ic_tb']:+.3f}, t = {ac['t_stat']:+.2f})"
+              f"  -> {'ĐẠT' if h4['a_dat'] else 'KHÔNG ĐẠT'}")
+        print(f"      Nhóm 20% điểm cao − 20% thấp: {h4['chenh_nhom_tb'] * 100:+.2f}%/kỳ (t = {h4['chenh_nhom_t']:+.2f})")
+        b1, b2 = h4["b_dau"], h4["b_sau"]
+        print(f" H4b  IC 2/3 đầu = {b1['ic_tb']:+.3f} (t = {b1['t_stat']:+.1f}); 1/3 cuối = {b2['ic_tb']:+.3f} (t = {b2['t_stat']:+.1f})"
+              f"  -> {'ĐẠT' if h4['b_dat'] else 'KHÔNG ĐẠT'}")
+        print(f"      Trùng nhóm 20% rủi ro nhất: {h4['trung_nhom']:.1f}/{h4['co_nhom']:.0f} mã (ngẫu nhiên ≈ {h4['ngau_nhien_nhom']:.1f})")
+        h4["chi_tiet_a"].to_csv(THU_MUC / "h4a_backtest.csv", index=False, encoding="utf-8-sig")
+        h4["chi_tiet_b"].to_csv(THU_MUC / "h4b_rui_ro.csv", index=False, encoding="utf-8-sig")
     conn.close()
 
 

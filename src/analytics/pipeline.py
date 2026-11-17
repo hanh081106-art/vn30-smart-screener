@@ -1,4 +1,11 @@
-"""Gom các bước: đọc CSDL -> nhân tố -> điểm -> backtest. Dùng chung cho script và web."""
+"""Gom các bước: đọc CSDL -> nhân tố -> điểm. Dùng chung cho script và web.
+
+Phạm vi (pham_vi):
+- "TOAN_BO"    : toàn bộ cổ phiếu HOSE + HNX (phạm vi của sản phẩm)
+- "VN30"       : 30 mã VN30 (phạm vi của các kiểm định V1, H2, H3 đã đăng ký trước - giữ nguyên)
+- "NGOAI_VN30" : HOSE + HNX trừ VN30 (phạm vi của kiểm định H4 đăng ký trước)
+Với CSDL cũ chỉ có VN30, "TOAN_BO" tự quay về VN30.
+"""
 import pandas as pd
 
 from src import config
@@ -7,16 +14,37 @@ from src.finance.factors import tao_bang, tinh_nhan_to
 from src.finance.scoring import tinh_diem
 
 
-def doc_du_lieu(conn) -> dict:
+def danh_muc_ma(universe: pd.DataFrame) -> pd.DataFrame:
+    """Một dòng mỗi mã: tên, ngành, sàn, có thuộc VN30 không."""
+    if universe.empty:
+        return pd.DataFrame(columns=["symbol", "company_name", "icb_name", "board", "la_vn30"])
+    vn30 = set(universe.loc[universe["index_code"] == config.CHI_SO_MAC_DINH, "symbol"])
+    toan_bo = universe[universe["index_code"] == config.MA_TOAN_BO]
+    goc = toan_bo if not toan_bo.empty else universe[universe["index_code"] == config.CHI_SO_MAC_DINH]
+    dm = goc.drop_duplicates("symbol")[["symbol", "company_name", "icb_name", "board"]].copy()
+    dm["board"] = dm["board"].fillna("HOSE")
+    dm["icb_name"] = dm["icb_name"].fillna("Chưa phân ngành")
+    dm["la_vn30"] = dm["symbol"].isin(vn30)
+    return dm.sort_values("symbol").reset_index(drop=True)
+
+
+def doc_du_lieu(conn, pham_vi: str = config.MA_TOAN_BO) -> dict:
     stock = storage.doc_bang(conn, "stock_daily")
-    market = storage.doc_bang(conn, "market_daily").sort_values("trading_date")
+    market_all = storage.doc_bang(conn, "market_daily").sort_values("trading_date")
     index = storage.doc_bang(conn, "index_daily").sort_values("trading_date")
     universe = storage.doc_bang(conn, "universe")
-    # Chỉ xếp hạng các mã thuộc rổ hiện tại
-    if not universe.empty:
-        stock = stock[stock["symbol"].isin(universe["symbol"])]
+    dm = danh_muc_ma(universe)
+    if not dm.empty:
+        if pham_vi == "VN30":
+            dm = dm[dm["la_vn30"]]
+        elif pham_vi == "NGOAI_VN30":
+            dm = dm[~dm["la_vn30"]]
+        stock = stock[stock["symbol"].isin(dm["symbol"])]
+    market = market_all[market_all["board"] == config.SAN_MAC_DINH].reset_index(drop=True)
+    market_hnx = market_all[market_all["board"] == "HNX"].reset_index(drop=True)
     lich = sorted(market["trading_date"].unique())
-    return {"stock": stock, "market": market, "index": index, "universe": universe, "lich": lich}
+    return {"stock": stock, "market": market, "market_hnx": market_hnx, "index": index,
+            "universe": universe, "danh_muc": dm.reset_index(drop=True), "lich": lich, "pham_vi": pham_vi}
 
 
 def tinh_toan(du_lieu: dict, trong_so: dict, nguong_adtv: float = config.NGUONG_ADTV_TOI_THIEU) -> dict:

@@ -190,85 +190,124 @@ def kiem_dinh_h1(quotes: pd.DataFrame) -> dict:
     }
 
 
-# ---------------- Bảng giá & chuỗi trong phiên ----------------
-def buoc_gia(gia: float) -> int:
-    """Bước giá cổ phiếu HOSE: < 10.000 đ: 10 đ; 10.000-49.950 đ: 50 đ; >= 50.000 đ: 100 đ."""
+# ---------------- Bảng giá & chuỗi trong phiên (toàn thị trường) ----------------
+def buoc_gia(gia: float, san: str = "HOSE") -> int:
+    """Bước giá cổ phiếu. HOSE: < 10.000 đ: 10 đ; 10.000-49.950 đ: 50 đ; >= 50.000 đ: 100 đ. HNX: 100 đ."""
+    if san == "HNX":
+        return 100
     return 10 if gia < 10_000 else (50 if gia < 50_000 else 100)
 
 
-def gia_tran_san(tham_chieu: float, bien_do: float = 0.07) -> tuple:
-    """Giá trần/sàn HOSE ±7%: trần làm tròn XUỐNG, sàn làm tròn LÊN theo bước giá.
-    Chỉ dùng khi không có masterdata từ SSI; ngày giao dịch không hưởng quyền giá tham chiếu khác giá đóng cửa."""
+def gia_tran_san(tham_chieu: float, san: str = "HOSE") -> tuple:
+    """Giá trần/sàn theo biên độ của sàn (HOSE ±7%, HNX ±10%): trần làm tròn XUỐNG, sàn làm tròn LÊN theo bước giá.
+    Chỉ dùng khi không có masterdata; ngày giao dịch không hưởng quyền giá tham chiếu khác giá đóng cửa."""
     if tham_chieu is None or pd.isna(tham_chieu) or tham_chieu <= 0:
         return np.nan, np.nan
-    tran = tham_chieu * (1 + bien_do)
-    san = tham_chieu * (1 - bien_do)
-    b_tran, b_san = buoc_gia(tran), buoc_gia(san)
-    return float(np.floor(tran / b_tran + 1e-9) * b_tran), float(np.ceil(san / b_san - 1e-9) * b_san)
+    bien_do = {"HOSE": 0.07, "HNX": 0.10}.get(san, 0.07)
+    tran, san_ = tham_chieu * (1 + bien_do), tham_chieu * (1 - bien_do)
+    b_tran, b_san = buoc_gia(tran, san), buoc_gia(san_, san)
+    return float(np.floor(tran / b_tran + 1e-9) * b_tran), float(np.ceil(san_ / b_san - 1e-9) * b_san)
 
 
-def doc_rooms(conn, tu_ngay: str) -> pd.DataFrame:
-    r = pd.read_sql_query("SELECT * FROM rooms WHERE trading_time >= ?", conn, params=[tu_ngay])
-    if not r.empty:
-        r["ts"] = pd.to_datetime(r["trading_time"].str[:23])
-    return r
+def ngay_trong_phien_gan_nhat(conn):
+    r = conn.execute("SELECT MAX(substr(minute, 1, 10)) FROM trade_minute").fetchone()
+    return r[0] if r and r[0] else None
 
 
-def bang_gia(quotes: pd.DataFrame, trades: pd.DataFrame, rooms: pd.DataFrame, tham_chieu: pd.Series,
-             tran_san: pd.DataFrame, adtv20: pd.Series, bay_gio: datetime, cac_ma: list) -> pd.DataFrame:
-    """Một dòng cho mỗi mã: 3 bước giá mua/bán, khớp gần nhất, cao/thấp, khối ngoại, OBI, nhịp thanh khoản."""
-    dong = {ma: {"symbol": ma} for ma in cac_ma}
+def doc_nen_phut(conn, ngay: str, symbol: str = None) -> pd.DataFrame:
+    sql = "SELECT * FROM trade_minute WHERE minute >= ? AND minute < ?"
+    ts = [ngay, ngay + "T99"]
+    if symbol:
+        sql += " AND symbol = ?"
+        ts.append(symbol)
+    n = pd.read_sql_query(sql, conn, params=ts)
+    if not n.empty:
+        n["ts"] = pd.to_datetime(n["minute"])
+    return n
+
+
+def doc_so_lenh_moi_nhat(conn, ngay: str) -> pd.DataFrame:
+    q = pd.read_sql_query("SELECT * FROM quote_latest WHERE trading_time >= ? AND trading_time < ?",
+                          conn, params=[ngay, ngay + "T99"])
+    if q.empty:
+        return q
+    q["ts"] = pd.to_datetime(q["trading_time"].str[:23])
+    return them_chi_so_so_lenh(q)
+
+
+def doc_so_lenh_theo_phut(conn, ngay: str, symbol: str) -> pd.DataFrame:
+    q = pd.read_sql_query("SELECT * FROM quote_minute WHERE symbol = ? AND minute >= ? AND minute < ?",
+                          conn, params=[symbol, ngay, ngay + "T99"])
+    if q.empty:
+        return q
+    q["ts"] = pd.to_datetime(q["minute"])
+    return them_chi_so_so_lenh(q.sort_values("ts"))
+
+
+def doc_room_moi_nhat(conn, ngay: str) -> pd.DataFrame:
+    return pd.read_sql_query("SELECT * FROM room_latest WHERE trading_time >= ? AND trading_time < ?",
+                             conn, params=[ngay, ngay + "T99"])
+
+
+def nen_cuoi_moi_ma(nen: pd.DataFrame) -> pd.DataFrame:
+    return nen.sort_values("minute").groupby("symbol").tail(1).set_index("symbol") if not nen.empty else nen
+
+
+def bang_gia(quotes: pd.DataFrame, nen: pd.DataFrame, rooms: pd.DataFrame, tham_chieu: pd.Series,
+             tran_san: pd.DataFrame, adtv20: pd.Series, bay_gio: datetime, cac_ma: list,
+             san_cua_ma: dict = None) -> pd.DataFrame:
+    """Một dòng mỗi mã: 3 bước giá mua/bán, khớp gần nhất, cao/thấp, tổng KL, khối ngoại, OBI, nhịp thanh khoản."""
+    san_cua_ma = san_cua_ma or {}
+    dong = {ma: {"symbol": ma, "board": san_cua_ma.get(ma, "HOSE")} for ma in cac_ma}
     for ma in cac_ma:
         ref = tham_chieu.get(ma, np.nan)
         dong[ma]["ref"] = ref
         if ma in tran_san.index and pd.notna(tran_san.loc[ma, "ceil"]):
             dong[ma]["ceil"], dong[ma]["floor"] = tran_san.loc[ma, "ceil"], tran_san.loc[ma, "floor"]
         else:
-            dong[ma]["ceil"], dong[ma]["floor"] = gia_tran_san(ref)
+            dong[ma]["ceil"], dong[ma]["floor"] = gia_tran_san(ref, dong[ma]["board"])
     if not quotes.empty:
-        for ma, r in quotes.groupby("symbol").tail(1).set_index("symbol").iterrows():
+        for ma, r in quotes.set_index("symbol").iterrows():
             if ma in dong:
                 for i in (1, 2, 3):
                     dong[ma][f"b{i}"], dong[ma][f"bv{i}"] = r[f"bid{i}"], r[f"bidv{i}"]
                     dong[ma][f"a{i}"], dong[ma][f"av{i}"] = r[f"ask{i}"], r[f"askv{i}"]
                 dong[ma]["obi"] = r["obi"]
     ty_le = ty_le_thoi_gian_da_qua(bay_gio)
-    if not trades.empty:
-        for ma, g in trades.sort_values("ts").groupby("symbol"):
-            if ma not in dong:
-                continue
-            c = g.iloc[-1]
-            ref = dong[ma]["ref"]
-            dong[ma].update(price=c["price"], qty=c["quantity"], total_vol=c["total_volume"],
-                            high=c["high"], low=c["low"],
-                            chg=c["price"] - ref if pd.notna(ref) else np.nan,
-                            chg_pct=(c["price"] / ref - 1) * 100 if pd.notna(ref) and ref else np.nan)
-            gt = (c["total_volume"] or 0) * (c["avg"] or 0)
-            ky_vong = adtv20.get(ma, np.nan) * ty_le
-            dong[ma]["nhip"] = gt / ky_vong if ty_le > 0 and pd.notna(ky_vong) and ky_vong > 0 else np.nan
+    for ma, c in nen_cuoi_moi_ma(nen).iterrows():
+        if ma not in dong:
+            continue
+        ref = dong[ma]["ref"]
+        dong[ma].update(price=c["close"], qty=c["last_qty"], total_vol=c["total_volume"],
+                        high=c["day_high"], low=c["day_low"],
+                        chg=c["close"] - ref if pd.notna(ref) else np.nan,
+                        chg_pct=(c["close"] / ref - 1) * 100 if pd.notna(ref) and ref else np.nan)
+        gt = (c["total_volume"] or 0) * (c["avg"] or 0)
+        dong[ma]["gt_khop_ty"] = gt / 1e9
+        ky_vong = adtv20.get(ma, np.nan) * ty_le
+        dong[ma]["nhip"] = gt / ky_vong if ty_le > 0 and pd.notna(ky_vong) and ky_vong > 0 else np.nan
     if not rooms.empty:
-        for ma, r in rooms.sort_values("ts").groupby("symbol").tail(1).set_index("symbol").iterrows():
+        for ma, r in rooms.set_index("symbol").iterrows():
             if ma in dong:
                 dong[ma].update(f_buy=r["buy_quantity"], f_sell=r["sell_quantity"],
                                 room=r["current_room"] / r["total_room"] if r["total_room"] else np.nan)
     return pd.DataFrame(list(dong.values()))
 
 
-def gia_theo_phut(trades: pd.DataFrame) -> tuple:
-    """(giá khớp cuối mỗi phút, khối lượng khớp mỗi phút) - bảng phút x mã.
-    Giá giữ nguyên tới lần khớp tiếp theo (quy ước 'giá khớp gần nhất' của bảng giá), không nội suy."""
-    if trades.empty:
+def gia_theo_phut(nen: pd.DataFrame) -> tuple:
+    """(giá đóng cửa mỗi phút, KL khớp mỗi phút) - bảng phút x mã, từ nến 1 phút.
+    Giá giữ nguyên tới lần khớp tiếp theo (quy ước 'giá khớp gần nhất'), không nội suy; không tạo phút
+    mà không mã nào có giao dịch."""
+    if nen.empty:
         return pd.DataFrame(), pd.DataFrame()
-    t = trades.copy()
-    t["phut"] = t["ts"].dt.floor("1min")
-    gia = t.sort_values("ts").groupby(["phut", "symbol"])["price"].last().unstack().ffill()
-    kl = t.groupby(["phut", "symbol"])["quantity"].sum().unstack().fillna(0)
+    gia = nen.pivot_table(index="ts", columns="symbol", values="close", aggfunc="last").sort_index().ffill()
+    kl = nen.pivot_table(index="ts", columns="symbol", values="volume", aggfunc="sum").sort_index().fillna(0)
     return gia, kl
 
 
-def vn30_trong_phien(gia_phut: pd.DataFrame, tham_chieu: pd.Series) -> pd.DataFrame:
-    """Theo từng phút: % thay đổi bình quân giản đơn của các mã VN30 so với tham chiếu, số mã tăng/giảm.
-    LƯU Ý: bình quân giản đơn, KHÔNG phải chỉ số VN30 chính thức (chỉ số dùng trọng số vốn hóa)."""
+def thi_truong_trong_phien(gia_phut: pd.DataFrame, tham_chieu: pd.Series) -> pd.DataFrame:
+    """Theo từng phút: % thay đổi bình quân giản đơn so với tham chiếu, số mã tăng/giảm/đứng giá (của các mã
+    đã có giao dịch trong phiên). Bình quân giản đơn, KHÔNG phải chỉ số chính thức (dùng trọng số vốn hóa)."""
     if gia_phut.empty:
         return pd.DataFrame()
     ref = tham_chieu.reindex(gia_phut.columns)
@@ -277,23 +316,25 @@ def vn30_trong_phien(gia_phut: pd.DataFrame, tham_chieu: pd.Series) -> pd.DataFr
         "binh_quan_pct": thay_doi.mean(axis=1) * 100,
         "so_tang": (thay_doi > 1e-9).sum(axis=1),
         "so_giam": (thay_doi < -1e-9).sum(axis=1),
+        "so_dung": (thay_doi.abs() <= 1e-9).sum(axis=1),
         "so_ma_co_gia": thay_doi.notna().sum(axis=1),
     })
 
 
-def nhip_thanh_khoan_luy_ke(trades: pd.DataFrame, adtv20: pd.Series) -> pd.DataFrame:
-    """GT khớp lũy kế của rổ theo phút so với mức kỳ vọng (tổng ADTV20 x % thời gian đã qua).
+vn30_trong_phien = thi_truong_trong_phien      # tên cũ, giữ để tương thích
 
-    Dùng KL LŨY KẾ do sở gửi kèm mỗi lệnh khớp (total_volume) x giá bình quân trong ngày (avg), nên đúng
-    kể cả khi bắt đầu ghi giữa phiên. (Cộng dồn các lệnh nhận được sẽ thiếu phần trước lúc bắt đầu ghi.)"""
-    if trades.empty:
+
+def nhip_thanh_khoan_luy_ke(nen: pd.DataFrame, adtv20: pd.Series) -> pd.DataFrame:
+    """GT khớp lũy kế theo phút so với mức kỳ vọng (tổng ADTV20 x % thời gian đã qua).
+    Dùng KL LŨY KẾ do sở gửi kèm mỗi lệnh khớp (total_volume) x giá bình quân trong ngày (avg), nên đúng kể cả
+    khi bắt đầu ghi giữa phiên."""
+    if nen.empty:
         return pd.DataFrame()
-    t = trades.dropna(subset=["total_volume", "avg"]).copy()
-    if t.empty:
+    n = nen.dropna(subset=["total_volume", "avg"])
+    if n.empty:
         return pd.DataFrame()
-    t["gt_luy_ke"] = t["total_volume"] * t["avg"]
-    t["phut"] = t["ts"].dt.floor("1min")
-    bang = t.sort_values("ts").groupby(["phut", "symbol"])["gt_luy_ke"].last().unstack().ffill()
+    n = n.assign(gt_luy_ke=n["total_volume"] * n["avg"])
+    bang = n.pivot_table(index="ts", columns="symbol", values="gt_luy_ke", aggfunc="last").sort_index().ffill()
     luy_ke = bang.sum(axis=1)
     tong_adtv = adtv20.reindex(bang.columns).sum()
     ky_vong = pd.Series([tong_adtv * ty_le_thoi_gian_da_qua(p.to_pydatetime()) for p in luy_ke.index],
@@ -301,60 +342,33 @@ def nhip_thanh_khoan_luy_ke(trades: pd.DataFrame, adtv20: pd.Series) -> pd.DataF
     return pd.DataFrame({"thuc_te_ty": luy_ke / 1e9, "ky_vong_ty": ky_vong / 1e9})
 
 
-def so_lenh_mot_ma(quotes_mot_ma: pd.DataFrame) -> pd.DataFrame:
+def so_lenh_mot_ma(quotes: pd.DataFrame, symbol: str) -> pd.DataFrame:
     """3 bước giá mua/bán mới nhất của một mã -> bảng để vẽ độ sâu sổ lệnh."""
-    if quotes_mot_ma.empty:
+    q = quotes[quotes["symbol"] == symbol] if not quotes.empty else quotes
+    if q.empty:
         return pd.DataFrame()
-    r = quotes_mot_ma.iloc[-1]
+    r = q.iloc[-1]
     dong = [{"ben": "Mua", "muc": i, "gia": r[f"bid{i}"], "kl": r[f"bidv{i}"]} for i in (1, 2, 3)]
     dong += [{"ben": "Bán", "muc": i, "gia": r[f"ask{i}"], "kl": r[f"askv{i}"]} for i in (1, 2, 3)]
     df = pd.DataFrame(dong)
     return df[df["gia"] > 0]
 
 
-# ---------------- Truy vấn nhẹ cho giao diện làm mới liên tục ----------------
-def ngay_trong_phien_gan_nhat(conn):
-    r = conn.execute("SELECT MAX(substr(trading_time, 1, 10)) FROM trades").fetchone()
-    return r[0] if r and r[0] else None
-
-
-def doc_so_lenh_moi_nhat(conn, ngay: str) -> pd.DataFrame:
-    """Chỉ bản ghi sổ lệnh MỚI NHẤT của mỗi mã trong ngày (dùng chỉ mục khóa chính, nhanh)."""
-    q = pd.read_sql_query("""
-        SELECT q.* FROM quotes q
-        JOIN (SELECT symbol, MAX(trading_time) AS mt FROM quotes
-              WHERE trading_time >= ? AND trading_time < ? GROUP BY symbol) m
-          ON q.symbol = m.symbol AND q.trading_time = m.mt""", conn, params=[ngay, ngay + "T99"])
-    if q.empty:
-        return q
-    q["ts"] = pd.to_datetime(q["trading_time"].str[:23])
-    return them_chi_so_so_lenh(q)
-
-
-def doc_rooms_moi_nhat(conn, ngay: str) -> pd.DataFrame:
-    r = pd.read_sql_query("""
-        SELECT r.* FROM rooms r
-        JOIN (SELECT symbol, MAX(trading_time) AS mt FROM rooms
-              WHERE trading_time >= ? AND trading_time < ? GROUP BY symbol) m
-          ON r.symbol = m.symbol AND r.trading_time = m.mt""", conn, params=[ngay, ngay + "T99"])
-    if not r.empty:
-        r["ts"] = pd.to_datetime(r["trading_time"].str[:23])
-    return r
-
-
-def doc_trades_ngay(conn, ngay: str) -> pd.DataFrame:
-    t = pd.read_sql_query("""SELECT symbol, trading_time, price, quantity, side, total_volume, high, low, avg
-                             FROM trades WHERE trading_time >= ? AND trading_time < ?""",
-                          conn, params=[ngay, ngay + "T99"])
-    if not t.empty:
-        t["ts"] = pd.to_datetime(t["trading_time"].str[:23])
-    return t
-
-
 def nguong_obi_thong_ke(conn, phan_vi: float = 0.8) -> float:
-    """Ngưỡng cảnh báo |OBI| = phân vị 80% trên các ảnh chụp sổ lệnh tại giây :00 của mọi phiên đã ghi."""
-    q = pd.read_sql_query("""SELECT bidv1, bidv2, bidv3, askv1, askv2, askv3, bid1, ask1 FROM quotes
-                             WHERE substr(trading_time, 18, 2) = '00'""", conn)
+    """Ngưỡng cảnh báo |OBI| = phân vị 80% trên các ảnh chụp sổ lệnh cuối mỗi phút của mọi phiên đã ghi."""
+    q = pd.read_sql_query("SELECT bidv1, bidv2, bidv3, askv1, askv2, askv3, bid1, ask1 FROM quote_minute", conn)
     if len(q) < 200:
         return np.nan
     return float(them_chi_so_so_lenh(q)["obi"].abs().quantile(phan_vi))
+
+
+def doc_nen_cuoi_moi_ma(conn, ngay: str) -> pd.DataFrame:
+    """Chỉ nến phút MỚI NHẤT của mỗi mã trong ngày (cho bảng giá làm mới liên tục, đọc nhẹ)."""
+    n = pd.read_sql_query("""
+        SELECT t.* FROM trade_minute t
+        JOIN (SELECT symbol, MAX(minute) AS mm FROM trade_minute
+              WHERE minute >= ? AND minute < ? GROUP BY symbol) m
+          ON t.symbol = m.symbol AND t.minute = m.mm""", conn, params=[ngay, ngay + "T99"])
+    if not n.empty:
+        n["ts"] = pd.to_datetime(n["minute"])
+    return n

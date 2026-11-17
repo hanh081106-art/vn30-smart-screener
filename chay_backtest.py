@@ -40,7 +40,7 @@ def in_tom_tat(ten, kq):
 def main():
     THU_MUC.mkdir(exist_ok=True)
     conn = storage.ket_noi()
-    du_lieu = doc_du_lieu(conn)
+    du_lieu = doc_du_lieu(conn, "VN30")   # phạm vi đã đăng ký trước cho V1-H3
     lich = du_lieu["lich"]
     print(f"Dữ liệu: {du_lieu['stock']['symbol'].nunique()} mã, {len(lich)} phiên ({lich[0]} → {lich[-1]})")
 

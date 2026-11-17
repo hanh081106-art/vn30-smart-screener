@@ -12,15 +12,18 @@ THU_MUC_LOG = GOC / "logs"
 # --- SSI FastConnect API v3 ---
 SSI_BASE_URL = "https://api.ssi.com.vn/api/v3"
 DINH_DANG_NGAY_API = "%Y/%m/%d"          # đã kiểm chứng bằng phản hồi thật: 2026/11/03
-KHOANG_CACH_GOI_TOI_THIEU = 0.5          # giây giữa 2 lần gọi -> tối đa 2 yêu cầu/giây
+KHOANG_CACH_GOI_TOI_THIEU = 0.4          # giây giữa 2 lần gọi -> tối đa 2,5 yêu cầu/giây (tự chờ khi gặp 429)
 SO_LAN_THU_LAI = 3
 TIMEOUT_GIAY = 30
 
 # --- Phạm vi dữ liệu ---
-CHI_SO_MAC_DINH = "VN30"                 # nhóm cổ phiếu được xếp hạng
+CHI_SO_MAC_DINH = "VN30"                 # rổ dùng cho H1 (sổ lệnh từng giây) và các kiểm định V1-H3 đã đăng ký
 SAN_MAC_DINH = "HOSE"                    # sàn dùng làm thị trường tham chiếu (VNINDEX)
+SAN_PHAN_TICH = ("HOSE", "HNX")          # phạm vi sản phẩm: toàn bộ cổ phiếu phổ thông 2 sàn
+MA_TOAN_BO = "TOAN_BO"                   # mã nhóm trong bảng universe cho toàn bộ HOSE + HNX
+BIEN_DO = {"HOSE": 0.07, "HNX": 0.10}   # biên độ dao động giá theo sàn
 NGAY_BAT_DAU_LICH_SU = "2025/05/01"      # khoảng 18 tháng lịch sử cho backtest
-SO_NGAY_MOI_LAN_GOI = 90                 # chia khoảng thời gian dài thành từng đoạn 90 ngày
+SO_NGAY_MOI_LAN_GOI = 140                # mỗi lần gọi <= 140 ngày lịch (<= 100 phiên = 1 trang 100 dòng)
 SO_NGAY_LAY_LAI = 7                      # khi cập nhật hằng ngày, lấy lại 7 ngày gần nhất phòng dữ liệu đến muộn/sửa đổi
 
 

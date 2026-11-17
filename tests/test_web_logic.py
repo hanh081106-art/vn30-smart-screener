@@ -122,17 +122,21 @@ def test_buoc_gia_va_tran_san_hose():
     assert (tran, san) == (22_400, 19_500)
 
 
-def test_vn30_trong_phien_khong_noi_suy_va_dem_dung():
-    ts = pd.to_datetime(["2026-11-17 09:15:10", "2026-11-17 09:15:40", "2026-11-17 09:17:05"])
-    t = pd.DataFrame({"ts": ts, "symbol": ["AAA", "BBB", "AAA"], "price": [110.0, 95.0, 120.0],
-                      "quantity": [100, 200, 100]})
-    gia, kl = rt.gia_theo_phut(t)
+def test_thi_truong_trong_phien_khong_noi_suy_va_dem_dung():
+    nen = pd.DataFrame({"ts": pd.to_datetime(["2026-11-17 09:15", "2026-11-17 09:15", "2026-11-17 09:17"]),
+                        "symbol": ["AAA", "BBB", "AAA"], "close": [110.0, 95.0, 120.0], "volume": [100, 200, 100]})
+    gia, kl = rt.gia_theo_phut(nen)
     assert gia.loc[pd.Timestamp("2026-11-17 09:17"), "BBB"] == 95.0      # giữ giá khớp gần nhất
     assert pd.Timestamp("2026-11-17 09:16") not in gia.index              # không tạo phút không có giao dịch
-    v = rt.vn30_trong_phien(gia, pd.Series({"AAA": 100.0, "BBB": 100.0}))
+    v = rt.thi_truong_trong_phien(gia, pd.Series({"AAA": 100.0, "BBB": 100.0}))
     assert v.loc[pd.Timestamp("2026-11-17 09:15"), "so_tang"] == 1
     assert v.loc[pd.Timestamp("2026-11-17 09:15"), "so_giam"] == 1
     assert v.loc[pd.Timestamp("2026-11-17 09:17"), "binh_quan_pct"] == pytest.approx((20 - 5) / 2)
+
+
+def test_tran_san_hnx():
+    assert rt.gia_tran_san(25_000, "HNX") == (27_500, 22_500)
+    assert rt.gia_tran_san(12_350, "HNX") == (13_500, 11_200)   # 13.585 -> 13.500 ; 11.115 -> 11.200
 
 
 def test_gt_luy_ke_dung_khi_bat_dau_ghi_giua_phien():

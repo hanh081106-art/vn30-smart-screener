@@ -91,3 +91,13 @@ def giai_thich(dong: pd.Series) -> str:
     yeu = min(zs, key=zs.get)
     return (f"Điểm mạnh nhất: {TEN_NHAN_TO[manh]} (z = {zs[manh]:+.2f}); "
             f"điểm yếu nhất: {TEN_NHAN_TO[yeu]} (z = {zs[yeu]:+.2f}).")
+
+
+def them_hang_nganh(bx: pd.DataFrame, nganh: pd.Series) -> pd.DataFrame:
+    """Hạng trong ngành ICB (chỉ giữa các mã có điểm cùng ngành) và số mã có điểm của ngành.
+    So sánh trong ngành công bằng hơn vì đặc điểm thanh khoản, biến động khác nhau giữa các ngành."""
+    bx = bx.copy()
+    bx["nganh"] = nganh.reindex(bx.index).fillna("Chưa phân ngành").values
+    bx["hang_nganh"] = bx.groupby("nganh")["diem"].rank(ascending=False, method="min")
+    bx["so_ma_nganh"] = bx.groupby("nganh")["diem"].transform("count")
+    return bx

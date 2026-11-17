@@ -19,7 +19,7 @@ def ewma_vol(ret: pd.DataFrame, lam: float = LAMBDA_EWMA) -> pd.DataFrame:
 
 
 def kiem_dinh_h2(ret: pd.DataFrame, vol20: pd.DataFrame, lich: list,
-                 H: int = config.CHU_KY_TAI_CAN_BANG) -> pd.DataFrame:
+                 H: int = config.CHU_KY_TAI_CAN_BANG, so_top: float = 5) -> pd.DataFrame:
     """Mỗi kỳ không chồng lấn: so biến động dự báo tại t với biến động thực tế t+1..t+5."""
     du_bao = {"vol20": vol20, "ewma": ewma_vol(ret)}
     dong = []
@@ -35,9 +35,11 @@ def kiem_dinh_h2(ret: pd.DataFrame, vol20: pd.DataFrame, lich: list,
             d = pd.concat([p, thuc_te], axis=1).dropna()
             r[f"ic_{ten}"] = bt.spearman(d.iloc[:, 0], d.iloc[:, 1]) if len(d) >= 10 else np.nan
             if len(d) >= 10:
-                top_dbao = set(d.iloc[:, 0].nlargest(5).index)
-                top_tt = set(d.iloc[:, 1].nlargest(5).index)
+                k = max(1, int(round(len(d) * so_top))) if so_top < 1 else int(so_top)
+                top_dbao = set(d.iloc[:, 0].nlargest(k).index)
+                top_tt = set(d.iloc[:, 1].nlargest(k).index)
                 r[f"trung_top5_{ten}"] = len(top_dbao & top_tt)
+                r[f"so_top_{ten}"] = k
                 r[f"so_ma_{ten}"] = len(d)
         dong.append(r)
         i += H

@@ -42,7 +42,7 @@ def cac_ky(lich: list, diem: pd.DataFrame, H: int = config.CHU_KY_TAI_CAN_BANG):
 
 
 def chay_backtest(close: pd.DataFrame, diem: pd.DataFrame, chi_so: pd.Series, lich: list,
-                  H: int = config.CHU_KY_TAI_CAN_BANG, top_n: int = config.SO_MA_DANH_MUC,
+                  H: int = config.CHU_KY_TAI_CAN_BANG, top_n: float = config.SO_MA_DANH_MUC,
                   phi_mua: float = config.PHI_MUA, phi_ban: float = config.PHI_BAN) -> pd.DataFrame:
     """Trả về bảng kết quả theo từng kỳ."""
     dong, top_truoc = [], None
@@ -52,13 +52,14 @@ def chay_backtest(close: pd.DataFrame, diem: pd.DataFrame, chi_so: pd.Series, li
         s = s[ls.reindex(s.index).notna()]                    # bỏ mã thiếu giá vào/ra (ghi nhận số mã)
         if len(s) < config.SO_MA_TOI_THIEU_XEP_HANG:
             continue
-        top = list(s.nlargest(top_n).index)
-        bot = list(s.nsmallest(top_n).index)
-        # Phí: tỷ lệ danh mục phải thay = số mã mới / top_n (bán mã cũ + mua mã mới)
+        k = max(1, int(round(len(s) * top_n))) if top_n < 1 else int(top_n)   # top_n < 1: tỷ lệ (vd 0,2 = 20%)
+        top = list(s.nlargest(k).index)
+        bot = list(s.nsmallest(k).index)
+        # Phí: tỷ lệ danh mục phải thay = số mã mới / số mã trong nhóm (bán mã cũ + mua mã mới)
         if top_truoc is None:
             phi = phi_mua
         else:
-            thay = len(set(top) - set(top_truoc)) / top_n
+            thay = len(set(top) - set(top_truoc)) / len(top)
             phi = thay * (phi_mua + phi_ban)
         top_truoc = top
         r_cs = (chi_so.get(d_ra, np.nan) / chi_so.get(d_vao, np.nan) - 1)
