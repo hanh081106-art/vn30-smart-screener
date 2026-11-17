@@ -112,3 +112,33 @@ def test_phan_vi_va_chuoi_lien_tiep():
     assert phan_vi(s, 4) == 80
     assert chuoi_lien_tiep(pd.Series([-1, 2, 3, -4, -5, -6])) == (3, -1)
     assert chuoi_lien_tiep(pd.Series([5, 1, 2])) == (3, 1)
+
+
+def test_buoc_gia_va_tran_san_hose():
+    assert rt.buoc_gia(9_990) == 10 and rt.buoc_gia(25_000) == 50 and rt.buoc_gia(51_000) == 100
+    tran, san = rt.gia_tran_san(51_000)          # 54.570 -> 54.500 ; 47.430 -> 47.450
+    assert (tran, san) == (54_500, 47_450)
+    tran, san = rt.gia_tran_san(20_950)          # 22.416,5 -> 22.400 ; 19.483,5 -> 19.500
+    assert (tran, san) == (22_400, 19_500)
+
+
+def test_vn30_trong_phien_khong_noi_suy_va_dem_dung():
+    ts = pd.to_datetime(["2026-11-17 09:15:10", "2026-11-17 09:15:40", "2026-11-17 09:17:05"])
+    t = pd.DataFrame({"ts": ts, "symbol": ["AAA", "BBB", "AAA"], "price": [110.0, 95.0, 120.0],
+                      "quantity": [100, 200, 100]})
+    gia, kl = rt.gia_theo_phut(t)
+    assert gia.loc[pd.Timestamp("2026-11-17 09:17"), "BBB"] == 95.0      # giữ giá khớp gần nhất
+    assert pd.Timestamp("2026-11-17 09:16") not in gia.index              # không tạo phút không có giao dịch
+    v = rt.vn30_trong_phien(gia, pd.Series({"AAA": 100.0, "BBB": 100.0}))
+    assert v.loc[pd.Timestamp("2026-11-17 09:15"), "so_tang"] == 1
+    assert v.loc[pd.Timestamp("2026-11-17 09:15"), "so_giam"] == 1
+    assert v.loc[pd.Timestamp("2026-11-17 09:17"), "binh_quan_pct"] == pytest.approx((20 - 5) / 2)
+
+
+def test_gt_luy_ke_dung_khi_bat_dau_ghi_giua_phien():
+    """Bắt đầu ghi lúc 11:00: GT lũy kế phải lấy từ KL lũy kế của sở, không chỉ cộng các lệnh nhận được."""
+    t = pd.DataFrame({"ts": pd.to_datetime(["2026-11-17 11:00:05", "2026-11-17 11:01:10"]),
+                      "symbol": ["AAA", "AAA"], "price": [100.0, 101.0], "quantity": [10, 10],
+                      "total_volume": [1_000_000, 1_000_010], "avg": [100.0, 100.0]})
+    tk = rt.nhip_thanh_khoan_luy_ke(t, pd.Series({"AAA": 1e9}))
+    assert tk["thuc_te_ty"].iloc[-1] == pytest.approx(1_000_010 * 100 / 1e9)

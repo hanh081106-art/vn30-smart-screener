@@ -133,3 +133,34 @@ def test_luu_trung_khong_nhan_doi():
     storage.luu_gia(conn, dong)                      # ghi lại lần 2
     assert conn.execute("SELECT COUNT(*) FROM stock_daily").fetchone()[0] == 1
     assert storage.ngay_moi_nhat_gia(conn) == "2026-11-09"
+
+
+def test_khong_luu_phien_do_dang_truoc_15h(monkeypatch):
+    """Giữa phiên (10:00) cập nhật chỉ được lấy đến hết HÔM QUA; sau 15:00 mới lấy hôm nay."""
+    from datetime import datetime as _dt
+    from src.data import collector
+
+    goi = []
+
+    class KhachGia:
+        def securities_summary(self, tu, den, symbol=None, index=None, page_size=100):
+            goi.append(den)
+            return []
+
+        def get(self, path, params):
+            return [{"symbol": f"M{i:02d}"} for i in range(30)] if path.endswith("securitiesByBoard") else []
+
+        def index_summary(self, board, ngay):
+            return []
+
+    for gio, ky_vong in [(10, "2026/11/16"), (16, "2026/11/17")]:
+        class GioGia(_dt):
+            @classmethod
+            def now(cls, tz=None):
+                return _dt(2026, 11, 17, gio, 0, tzinfo=tz)
+        monkeypatch.setattr(collector, "datetime", GioGia)
+        goi.clear()
+        conn = storage.ket_noi(":memory:")
+        storage.luu_gia(conn, lam_sach_danh_sach_gia([FPT_20261109]))
+        collector.cap_nhat_tang_dan(KhachGia(), conn)
+        assert max(goi) == ky_vong

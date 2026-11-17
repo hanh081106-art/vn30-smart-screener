@@ -36,7 +36,33 @@ def bang_chung_h2(nt: dict, lich: list) -> dict:
         "trung_top5": ngoai["trung_top5_ewma"].mean(),
         "ngau_nhien_top5": (25 / ngoai["so_ma_ewma"]).mean(),
         "ic_trong_mau": bt.thong_ke_ic(trong["ic_ewma"])["ic_tb"],
+        "nguon": phan_tich_nguon_h2(nt["_ret"], lich),
     }
+
+
+def phan_tich_nguon_h2(ret: pd.DataFrame, lich: list, H: int = config.CHU_KY_TAI_CAN_BANG) -> dict:
+    """PHÂN TÍCH BỔ SUNG (không phải giả thuyết đăng ký trước): khả năng dự báo rủi ro đến từ đâu?
+    - IC của độ biến động DÀI HẠN (toàn bộ lịch sử đến t): phần do rủi ro tương đối giữa các mã bền vững.
+    - IC của tỷ số EWMA / dài hạn với tỷ số thực tế / dài hạn: phần do biến động tập trung theo cụm thời gian
+      (đã loại bỏ mức rủi ro riêng của từng mã)."""
+    ewma = kd.ewma_vol(ret)
+    dai_han = ret.expanding(min_periods=60).std()
+    co = dai_han.dropna(how="all").index
+    if len(co) == 0:
+        return {}
+    i = lich.index(co[0])
+    ic_dh, ic_tl, ic_ew = [], [], []
+    while i + H < len(lich):
+        t = lich[i]
+        w = ret.loc[lich[i + 1]:lich[i + H]]
+        thuc = w.std().where(w.notna().sum() >= H - 1)
+        ic_dh.append(bt.spearman(dai_han.loc[t], thuc))
+        ic_ew.append(bt.spearman(ewma.loc[t], thuc))
+        ic_tl.append(bt.spearman(ewma.loc[t] / dai_han.loc[t], thuc / dai_han.loc[t]))
+        i += H
+    tk = {k: bt.thong_ke_ic(pd.Series(v)) for k, v in [("ewma", ic_ew), ("dai_han", ic_dh), ("ty_le", ic_tl)]}
+    return {"ic_ewma": tk["ewma"]["ic_tb"], "ic_dai_han": tk["dai_han"]["ic_tb"],
+            "ic_cum": tk["ty_le"]["ic_tb"], "t_cum": tk["ty_le"]["t_stat"], "so_ky": tk["ewma"]["so_ky"]}
 
 
 def bang_chung_v1(close, diem, chi_so, lich) -> dict:

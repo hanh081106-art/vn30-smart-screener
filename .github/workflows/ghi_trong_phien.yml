@@ -13,11 +13,14 @@ on:
     - cron: "35 5 * * 1-5"    # 12:35 giờ VN -> ghi phiên chiều đến 14:35
     - cron: "50 5 * * 1-5"    # 12:50 (dự phòng)
     - cron: "5 6 * * 1-5"     # 13:05 (dự phòng)
-  workflow_dispatch:           # bấm chạy tay (dùng để thử)
+  workflow_dispatch:           # bấm chạy tay, HOẶC được cron-job.org gọi qua GitHub API đúng giờ
     inputs:
       den_gio:
         description: "Dừng lúc HH:MM (giờ VN)"
         default: "15:00"
+      tu_dong:
+        description: "1 = do dịch vụ hẹn giờ gọi (áp dụng giới hạn ngày và bỏ lượt trùng)"
+        default: "0"
 
 concurrency:
   group: ghi-trong-phien
@@ -42,14 +45,16 @@ jobs:
           SSI_API_SECRET: ${{ secrets.SSI_API_SECRET }}
           TZ: Asia/Ho_Chi_Minh
         run: |
+          TU_DONG="0"
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.tu_dong }}" = "1" ]; then TU_DONG="1"; fi
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then DEN="${{ inputs.den_gio }}";
           elif [ "$(TZ=Asia/Ho_Chi_Minh date +%H)" -lt 12 ]; then DEN="11:35"; else DEN="14:35"; fi
           # Kế hoạch kiểm định H1 chỉ dùng dữ liệu đến hết 24/11/2026 -> sau ngày đó không ghi nữa
           # (tiết kiệm phút chạy miễn phí; vẫn có thể bấm chạy tay nếu cần)
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [[ "$(TZ=Asia/Ho_Chi_Minh date +%F)" > "2026-11-24" ]]; then
+          if [ "$TU_DONG" = "1" ] && [[ "$(TZ=Asia/Ho_Chi_Minh date +%F)" > "2026-11-24" ]]; then
             echo "Đã hết giai đoạn thu thập (sau 24/11/2026), không ghi."; exit 0; fi
           BAY_GIO="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [[ "$BAY_GIO" > "$DEN" ]]; then
+          if [ "$TU_DONG" = "1" ] && [[ "$BAY_GIO" > "$DEN" ]]; then
             echo "Đã quá $DEN - buổi này đã kết thúc, bỏ qua lượt chạy dự phòng."; exit 0; fi
           echo "Ghi đến $DEN (giờ VN)"
           python ghi_du_lieu_trong_phien.py --den "$DEN"

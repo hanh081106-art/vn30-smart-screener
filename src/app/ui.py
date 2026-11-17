@@ -1,0 +1,166 @@
+"""Thành phần giao diện: CSS, thẻ chỉ số, bảng giá dạng HTML, màu theo quy ước thị trường Việt Nam.
+
+Quy ước màu bảng giá VN: tăng = xanh lá, giảm = đỏ, bằng tham chiếu = vàng, trần = tím, sàn = xanh lam.
+Mọi màu đi kèm dấu +/- hoặc nhãn chữ, không dùng màu đơn độc để mang ý nghĩa.
+"""
+import html
+
+import numpy as np
+import pandas as pd
+
+TANG, GIAM, THAM_CHIEU, TRAN, SAN = "#22c55e", "#ef4444", "#eab308", "#c084fc", "#38bdf8"
+CHU_PHU = "#8b93a7"
+# Bảng màu phân loại (chế độ tối) cho các chuỗi không mang nghĩa tăng/giảm
+SERIES = ["#3987e5", "#d95926", "#199e70"]
+
+CSS = f"""
+<style>
+#MainMenu, footer {{visibility: hidden;}}
+.block-container {{padding-top: 2.6rem; padding-bottom: 1rem; max-width: 1680px;}}
+/* Thanh điều hướng tự dựng (radio ngang trình bày như tab) */
+.st-key-thanh_dieu_huong div[role="radiogroup"] {{gap: 0 !important; border-bottom: 1px solid #232937; flex-wrap: wrap;}}
+.st-key-thanh_dieu_huong label {{padding: 8px 16px !important; margin: 0 !important; border-bottom: 2px solid transparent;
+  cursor: pointer; color: #9aa3b5;}}
+.st-key-thanh_dieu_huong label > div:first-child {{display: none !important;}}
+.st-key-thanh_dieu_huong label:has(input:checked) {{border-bottom-color: #3b82f6; color: #ffffff;}}
+.st-key-thanh_dieu_huong label:has(input:checked) p {{color: #ffffff; font-weight: 600;}}
+.st-key-thanh_dieu_huong label:hover p {{color: #e5e7eb;}}
+h1, h2, h3, h4 {{font-weight: 600 !important; letter-spacing: -0.01em;}}
+h2 {{font-size: 1.35rem !important; margin-bottom: .2rem !important;}}
+.so {{font-variant-numeric: tabular-nums;}}
+.tang {{color: {TANG};}} .giam {{color: {GIAM};}} .tc {{color: {THAM_CHIEU};}}
+.tran {{color: {TRAN};}} .san {{color: {SAN};}} .phu {{color: {CHU_PHU};}}
+.thanh-tren {{display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 1px solid #232937; padding: 2px 0 8px 0; margin-bottom: 10px; font-size: 13px; color: {CHU_PHU};}}
+.thanh-tren b {{color: #e5e7eb;}}
+.cham {{display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle;}}
+.kpi-hang {{display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 6px 0 12px;}}
+.kpi {{background: #151922; border: 1px solid #232937; border-radius: 6px; padding: 10px 14px;}}
+.kpi .nhan {{font-size: 11.5px; color: {CHU_PHU}; text-transform: uppercase; letter-spacing: .04em;}}
+.kpi .gt {{font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px;}}
+.kpi .phu-de {{font-size: 12.5px; font-variant-numeric: tabular-nums; margin-top: 2px;}}
+.the {{background: #151922; border: 1px solid #232937; border-radius: 6px; padding: 12px 16px; margin-bottom: 10px;}}
+.the .tieu-de {{font-size: 12px; color: {CHU_PHU}; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px;}}
+.nhan-trang-thai {{display: inline-block; padding: 2px 10px; border-radius: 4px; font-size: 12.5px; font-weight: 600;}}
+.nhan-trang-thai.tang {{background: rgba(34,197,94,.14);}} .nhan-trang-thai.giam {{background: rgba(239,68,68,.14);}}
+.nhan-trang-thai.tc {{background: rgba(234,179,8,.14);}}
+table.bang-gia {{width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums;}}
+table.bang-gia th {{background: #1b2030; color: #9aa3b5; font-weight: 500; padding: 4px 5px;
+  border: 1px solid #262c3b; text-align: center; white-space: nowrap;}}
+table.bang-gia td {{padding: 3px 6px; border: 1px solid #20263a; text-align: right; white-space: nowrap;}}
+table.bang-gia td.ma {{text-align: left; font-weight: 700;}}
+table.bang-gia tr:hover td {{background: #1a2030;}}
+table.bang-gia td.nen-tc {{background: #12161f;}}
+table.bang-gia td.khop {{background: #141a26; font-weight: 600;}}
+table.tin-hieu {{width: 100%; border-collapse: collapse; font-size: 13.5px;}}
+table.tin-hieu td {{padding: 6px 8px; border-bottom: 1px solid #20263a; vertical-align: top;}}
+table.tin-hieu td.ten {{width: 120px; color: {CHU_PHU};}}
+table.tin-hieu td.kq {{width: 90px; font-weight: 600;}}
+.ghi-chu {{font-size: 12px; color: {CHU_PHU};}}
+</style>
+"""
+
+
+def lop_mau(gia, tham_chieu, tran=None, san=None) -> str:
+    """Lớp CSS theo quy ước bảng giá: trần / sàn / tăng / giảm / tham chiếu."""
+    if gia is None or tham_chieu is None or pd.isna(gia) or pd.isna(tham_chieu) or gia == 0:
+        return ""
+    if tran and not pd.isna(tran) and gia >= tran:
+        return "tran"
+    if san and not pd.isna(san) and gia <= san:
+        return "san"
+    if gia > tham_chieu:
+        return "tang"
+    if gia < tham_chieu:
+        return "giam"
+    return "tc"
+
+
+def lop_dau(x) -> str:
+    if x is None or pd.isna(x):
+        return ""
+    return "tang" if x > 0 else ("giam" if x < 0 else "tc")
+
+
+def so(x, kieu="gia") -> str:
+    """Định dạng số kiểu bảng giá VN: giá theo nghìn đồng (51.30), khối lượng có dấu phẩy."""
+    if x is None or (isinstance(x, float) and np.isnan(x)) or (isinstance(x, (int, float)) and x == 0 and kieu == "gia"):
+        return ""
+    if kieu == "gia":
+        return f"{x / 1000:,.2f}"
+    if kieu == "kl":
+        return f"{x:,.0f}"
+    if kieu == "pct":
+        return f"{x:+.2f}%"
+    if kieu == "ty":
+        return f"{x:,.1f}"
+    return str(x)
+
+
+def kpi(nhan: str, gia_tri: str, phu_de: str = "", lop: str = "") -> str:
+    return (f'<div class="kpi"><div class="nhan">{html.escape(nhan)}</div>'
+            f'<div class="gt {lop}">{gia_tri}</div><div class="phu-de {lop}">{phu_de}</div></div>')
+
+
+def hang_kpi(cac_the: list) -> str:
+    return '<div class="kpi-hang">' + "".join(cac_the) + "</div>"
+
+
+def bang_gia_html(df: pd.DataFrame) -> str:
+    """Bảng giá dạng bảng điện. df có các cột: symbol, ref, ceil, floor, b1..b3, bv1..bv3, a1..a3, av1..av3,
+    price, qty, chg, chg_pct, total_vol, high, low, f_buy, f_sell, room, obi, nhip."""
+    dau = ("<tr><th rowspan=2>Mã</th><th rowspan=2>TC</th><th rowspan=2>Trần</th><th rowspan=2>Sàn</th>"
+           "<th colspan=6>Bên mua</th><th colspan=4>Khớp lệnh</th><th colspan=6>Bên bán</th>"
+           "<th rowspan=2>Tổng KL</th><th rowspan=2>Cao</th><th rowspan=2>Thấp</th>"
+           "<th colspan=2>Nước ngoài</th><th rowspan=2>Room<br>còn</th>"
+           "<th colspan=2>Phân tích</th></tr>"
+           "<tr><th>Giá 3</th><th>KL 3</th><th>Giá 2</th><th>KL 2</th><th>Giá 1</th><th>KL 1</th>"
+           "<th>Giá</th><th>KL</th><th>+/-</th><th>%</th>"
+           "<th>Giá 1</th><th>KL 1</th><th>Giá 2</th><th>KL 2</th><th>Giá 3</th><th>KL 3</th>"
+           "<th>Mua</th><th>Bán</th><th>OBI</th><th>Nhịp TK</th></tr>")
+    hang = []
+    for _, r in df.iterrows():
+        ref, tran, san = r.get("ref"), r.get("ceil"), r.get("floor")
+        m = lambda g: lop_mau(g, ref, tran, san)
+        o = []
+        o.append(f'<td class="ma {m(r.get("price"))}">{html.escape(str(r["symbol"]))}</td>')
+        o.append(f'<td class="tc nen-tc">{so(ref)}</td><td class="tran nen-tc">{so(tran)}</td>'
+                 f'<td class="san nen-tc">{so(san)}</td>')
+        for i in (3, 2, 1):
+            g = r.get("b%d" % i)
+            kl = so(r.get("bv%d" % i), "kl") if g else ""
+            o.append(f'<td class="{m(g)}">{so(g)}</td><td class="{m(g)}">{kl}</td>')
+        gia = r.get("price")
+        lp = m(gia)
+        chg = r.get("chg")
+        if chg is not None and not pd.isna(chg) and abs(chg) < 5:      # nhỏ hơn nửa bước giá nhỏ nhất -> bằng tham chiếu
+            chg = 0.0
+        chg_txt = "" if chg is None or pd.isna(chg) else ("0.00" if chg == 0 else "{:+.2f}".format(chg / 1000))
+        pct_txt = "" if pd.isna(r.get("chg_pct")) else ("0.00%" if chg == 0 else so(r.get("chg_pct"), "pct"))
+        o.append(f'<td class="khop {lp}">{so(gia)}</td><td class="khop {lp}">{so(r.get("qty"), "kl")}</td>'
+                 f'<td class="khop {lp}">{chg_txt}</td><td class="khop {lp}">{pct_txt}</td>')
+        for i in (1, 2, 3):
+            g = r.get("a%d" % i)
+            kl = so(r.get("av%d" % i), "kl") if g else ""
+            o.append(f'<td class="{m(g)}">{so(g)}</td><td class="{m(g)}">{kl}</td>')
+        o.append(f'<td>{so(r.get("total_vol"), "kl")}</td><td class="{m(r.get("high"))}">{so(r.get("high"))}</td>'
+                 f'<td class="{m(r.get("low"))}">{so(r.get("low"))}</td>')
+        room = r.get("room")
+        room_txt = "" if room is None or pd.isna(room) else "{:.1f}%".format(room * 100)
+        o.append(f'<td>{so(r.get("f_buy"), "kl")}</td><td>{so(r.get("f_sell"), "kl")}</td><td>{room_txt}</td>')
+        obi, nhip = r.get("obi"), r.get("nhip")
+        obi_txt = "" if obi is None or pd.isna(obi) else "{:+.2f}".format(obi)
+        nhip_txt = "" if nhip is None or pd.isna(nhip) else "{:.2f}x".format(nhip)
+        o.append(f'<td class="{lop_dau(obi)}">{obi_txt}</td><td>{nhip_txt}</td>')
+        hang.append("<tr>" + "".join(o) + "</tr>")
+    return f'<table class="bang-gia"><thead>{dau}</thead><tbody>{"".join(hang)}</tbody></table>'
+
+
+def bang_tin_hieu_html(tin_hieu: list) -> str:
+    """tin_hieu: list (tên, điểm, mô tả)."""
+    dong = []
+    for ten, diem, mo_ta in tin_hieu:
+        lop, chu = ("tang", "Tích cực") if diem > 0 else (("giam", "Tiêu cực") if diem < 0 else ("tc", "Trung tính"))
+        dong.append(f'<tr><td class="ten">{html.escape(ten)}</td><td class="kq {lop}">{chu}</td>'
+                    f'<td>{html.escape(mo_ta)}</td></tr>')
+    return '<table class="tin-hieu">' + "".join(dong) + "</table>"

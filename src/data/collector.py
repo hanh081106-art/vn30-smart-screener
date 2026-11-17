@@ -145,11 +145,53 @@ def thu_thap_thi_truong(client, conn, tu: date, den: date,
     return so_dong
 
 
+def _lay_truong(d: dict, *goi_y):
+    """Lấy giá trị theo tên trường gần đúng (SSI đặt tên không thống nhất giữa các API)."""
+    thap = {k.lower(): v for k, v in d.items()}
+    for g in goi_y:
+        if g.lower() in thap:
+            return thap[g.lower()]
+    return None
+
+
+def thu_thap_master(client, conn, cac_ma: list) -> int:
+    """Giá tham chiếu/trần/sàn chính thức (masterdata). KHÔNG bắt buộc: lỗi thì bảng giá dùng
+    giá trần/sàn tự tính (±7%, ghi chú rõ trên web)."""
+    from src.data.cleaning import chuan_hoa_ngay, sang_so
+    dong = []
+    try:
+        tho = client.get("/data/masterdata", {"board": config.SAN_MAC_DINH})
+    except SSIBlockedError:
+        raise
+    except SSIAPIError as e:
+        log.warning("Không lấy được masterdata: %s", e)
+        storage.ghi_nhat_ky(conn, "master_data", 0, "LOI", str(e))
+        return 0
+    bay_gio = gio_viet_nam_hien_tai()
+    for d in tho:
+        ma = (_lay_truong(d, "symbol") or "").upper()
+        if ma not in cac_ma:
+            continue
+        dong.append({"symbol": ma,
+                     "trading_date": chuan_hoa_ngay(_lay_truong(d, "tradingDate", "trading_date")) or hom_nay_vn().isoformat(),
+                     "ref_price": sang_so(_lay_truong(d, "refPrice", "ref_price", "reference", "basicPrice")),
+                     "ceiling": sang_so(_lay_truong(d, "ceiling", "ceilingPrice")),
+                     "floor": sang_so(_lay_truong(d, "floor", "floorPrice")),
+                     "collected_at": bay_gio})
+    dong = [x for x in dong if x["ceiling"] and x["floor"]]
+    n = storage.luu_master(conn, dong)
+    storage.ghi_nhat_ky(conn, "master_data", n, "OK" if n else "TRONG", "")
+    return n
+
+
 def cap_nhat_tang_dan(client, conn) -> dict:
     """Cập nhật các phiên còn thiếu (dùng cho script hằng ngày VÀ cho web khi mở).
     Lấy lại SO_NGAY_LAY_LAI ngày gần nhất để bổ sung dữ liệu đến muộn; dòng trùng được thay thế."""
     moi_nhat = storage.ngay_moi_nhat_gia(conn)
-    den = hom_nay_vn()
+    # Trước 15:00 phiên hôm nay CHƯA kết thúc: chỉ lấy đến hết hôm qua để không lưu một dòng
+    # dở dang như thể đó là phiên hoàn chỉnh (sẽ làm sai mọi mô hình định nghĩa trên giá đóng cửa).
+    bay_gio = datetime.now(VN_TZ)
+    den = hom_nay_vn() if bay_gio.hour >= 15 else hom_nay_vn() - timedelta(days=1)
     if moi_nhat is None:
         tu = doc_ngay(config.NGAY_BAT_DAU_LICH_SU)
     else:
@@ -159,4 +201,5 @@ def cap_nhat_tang_dan(client, conn) -> dict:
     cac_ma = lay_danh_sach_ma(client, conn)
     thu_thap_gia(client, conn, cac_ma, tu, den)
     thu_thap_thi_truong(client, conn, tu, den, lay_lai_tu=tu)
+    thu_thap_master(client, conn, cac_ma)
     return {"tu": str(tu), "den": str(den), "phien_moi_nhat": storage.ngay_moi_nhat_gia(conn)}

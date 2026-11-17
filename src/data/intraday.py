@@ -24,10 +24,12 @@ SO_MUC_GIA = 3
 _COT_QUOTE = ([f"bid{i}" for i in range(1, 4)] + [f"bidv{i}" for i in range(1, 4)] +
               [f"ask{i}" for i in range(1, 4)] + [f"askv{i}" for i in range(1, 4)])
 
+_COT_QUOTE_SQL = ", ".join(c + " REAL" for c in _COT_QUOTE)
+
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS quotes (
     symbol TEXT NOT NULL, trading_time TEXT NOT NULL, recv_time TEXT,
-    {", ".join(c + " REAL" for c in _COT_QUOTE)},
+    {_COT_QUOTE_SQL},
     PRIMARY KEY (symbol, trading_time)          -- giữ trạng thái sổ lệnh cuối cùng của mỗi giây
 );
 CREATE TABLE IF NOT EXISTS trades (

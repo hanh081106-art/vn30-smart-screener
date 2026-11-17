@@ -77,15 +77,17 @@ class DichVuNen:
             conn.close()
 
     def _vong_cap_nhat(self):
-        lan_cuoi_ngay = None
+        """Chạy khi mới mở web. Sau đó, mỗi ngày làm việc từ 15:05 đến 19:00, cứ 30 phút kiểm tra:
+        nếu cơ sở dữ liệu CHƯA có phiên hôm nay (SSI có thể công bố muộn) thì tải lại; có rồi thì thôi."""
+        da_chay_lan_dau = False
         while not self._dung.is_set():
             bay_gio = gio_vn()
-            # chạy khi mới mở web, và mỗi ngày làm việc sau 15:05 để lấy phiên vừa đóng cửa
-            can = lan_cuoi_ngay is None or (bay_gio.weekday() < 5 and bay_gio.time() >= dtime(15, 5)
-                                            and lan_cuoi_ngay < bay_gio.replace(hour=15, minute=5))
-            if can:
+            hom_nay = bay_gio.strftime("%Y-%m-%d")
+            sau_dong_cua = bay_gio.weekday() < 5 and dtime(15, 5) <= bay_gio.time() <= dtime(19, 0)
+            thieu_phien_hom_nay = (self.cap_nhat.get("phien_moi_nhat") or "") < hom_nay
+            if not da_chay_lan_dau or (sau_dong_cua and thieu_phien_hom_nay):
                 self.chay_cap_nhat_mot_lan()
-                lan_cuoi_ngay = gio_vn()
+                da_chay_lan_dau = True
             self._dung.wait(1800)
 
     # ---------- 2. WebSocket ----------

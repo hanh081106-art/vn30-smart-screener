@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS universe (
     updated_at TEXT,
     PRIMARY KEY (index_code, symbol)
 );
+CREATE TABLE IF NOT EXISTS master_daily (     -- giá tham chiếu / trần / sàn chính thức từ SSI masterdata
+    symbol TEXT NOT NULL,
+    trading_date TEXT NOT NULL,
+    ref_price REAL, ceiling REAL, floor REAL,
+    collected_at TEXT,
+    PRIMARY KEY (symbol, trading_date)
+);
 CREATE TABLE IF NOT EXISTS collection_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_at TEXT,
@@ -85,6 +92,10 @@ def luu_gia(conn, cac_dong: list) -> int:
 
 def luu_chi_so(conn, cac_dong: list) -> int:
     return _ghi_nhieu(conn, "index_daily", cac_dong)
+
+
+def luu_master(conn, cac_dong: list) -> int:
+    return _ghi_nhieu(conn, "master_daily", cac_dong)
 
 
 def luu_thi_truong(conn, cac_dong: list) -> int:
