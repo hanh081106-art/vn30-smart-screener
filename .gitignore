@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Du lieu va nhat ky sinh ra khi chay
+data/*.db
+logs/

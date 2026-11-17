@@ -1,0 +1,135 @@
+"""Kiểm thử tự động cho lớp dữ liệu. Chạy: python -m pytest -v
+
+Dữ liệu mẫu lấy từ phản hồi THẬT của SSI (FPT phiên 09/11/2026 và 03/11/2025).
+"""
+from datetime import date
+
+import pytest
+
+from src.data import storage
+from src.data.cleaning import (chuan_hoa_ngay, lam_sach_danh_sach_gia, lam_sach_dong_gia,
+                               lam_sach_dong_thi_truong, sang_so)
+from src.data.collector import chia_khoang_ngay
+from src.ssi_api.client import SSIAPIError, trich_du_lieu
+
+FPT_20261109 = {
+    "symbol": "FPT", "tradingDate": "2026/11/09", "priceChange": "200",
+    "priceChangePercentage": "0.39", "open": "51300", "high": "51600", "low": "50600",
+    "close": "51000", "average": "50958", "totalMatch": "5362500",
+    "totalMatchValue": "273264350000", "totalBuy": "11808", "totalTradeBuy": "11184571",
+    "totalSell": "6198", "totalTradeSell": "10451287", "totalForeignBuy": "829590",
+    "totalForeignBuyValue": "42297921800", "totalForeignSell": "2482720",
+    "totalForeignSellValue": "126633578600", "remainForeignRoom": "420038037",
+    "totalForeignRoom": "924006547", "totalDeal": "384600", "totalDealValue": "19598646800",
+    "openInterest": None, "settlementPrice": None,
+}
+
+FPT_20251103 = {  # giá đã điều chỉnh (có số lẻ)
+    "symbol": "FPT", "tradingDate": "2025/11/03", "open": "92122.485", "high": "94341.235",
+    "low": "91856.235", "close": "93187.485", "average": "93670.285",
+    "totalMatch": "20963600", "totalMatchValue": "2212582190000",
+    "totalForeignBuyValue": "402479171900", "totalForeignSellValue": "152838247100",
+}
+
+HOSE_20261113 = {
+    "tradingDate": "2026/11/13", "totalMatch": "453533975", "totalMatchValue": "9772507765900",
+    "indexChange": "0.18", "indexChangePercentage": "0.01", "indexValue": "1734.93",
+    "totalAdvanceStock": "100", "totalCeilingStock": "8", "totalDeclineStock": "189",
+    "totalFloorStock": "3", "totalNoChangeStock": "69",
+    "netPurchasesForeignVolume": "24868887", "netPurchasesForeignValue": "320596913600",
+}
+
+
+# ---------- Đổi kiểu dữ liệu ----------
+def test_sang_so():
+    assert sang_so("51000") == 51000.0
+    assert sang_so("93187.485") == pytest.approx(93187.485)
+    assert sang_so(None) is None
+    assert sang_so("") is None
+    assert sang_so("null") is None
+    assert sang_so("abc") is None
+
+
+def test_chuan_hoa_ngay():
+    assert chuan_hoa_ngay("2026/11/09") == "2026-11-09"
+    assert chuan_hoa_ngay("2026/11/09 00:00:00") == "2026-11-09"
+    assert chuan_hoa_ngay("09/11/2026") == "2026-11-09"
+    assert chuan_hoa_ngay("sai") is None
+
+
+# ---------- Làm sạch dòng giá ----------
+def test_lam_sach_dong_gia_that():
+    d = lam_sach_dong_gia(FPT_20261109)
+    assert d["symbol"] == "FPT" and d["trading_date"] == "2026-11-09"
+    assert d["close"] == 51000.0
+    assert d["buy_order_volume"] == 11184571.0      # khối lượng đặt mua
+    assert d["buy_orders"] == 11808.0               # số lệnh đặt mua
+    assert d["quality_flag"] is None
+    assert d["collected_at"].endswith("+07:00")     # giờ Việt Nam
+
+
+def test_doi_chieu_gia_tri_khop_lenh():
+    """Giá bình quân x khối lượng ≈ giá trị khớp (sai số < 0.1%) với phiên chưa điều chỉnh."""
+    d = lam_sach_dong_gia(FPT_20261109)
+    assert d["implied_adj_factor"] == pytest.approx(1.0, abs=0.001)
+
+
+def test_phat_hien_gia_da_dieu_chinh():
+    """Phiên cũ có giá điều chỉnh -> hệ số ngầm khác 1 rõ rệt."""
+    d = lam_sach_dong_gia(FPT_20251103)
+    assert abs(d["implied_adj_factor"] - 1.0) > 0.05
+
+
+def test_loai_dong_hong():
+    assert lam_sach_dong_gia({"symbol": "FPT", "tradingDate": "2026/11/09", "close": "0"}) is None
+    assert lam_sach_dong_gia({"symbol": "", "tradingDate": "2026/11/09", "close": "1"}) is None
+    assert lam_sach_dong_gia({"symbol": "FPT", "tradingDate": None, "close": "1"}) is None
+
+
+def test_gan_co_bat_thuong():
+    xau = dict(FPT_20261109, high="50000", low="52000")
+    assert "high<low" in lam_sach_dong_gia(xau)["quality_flag"]
+
+
+def test_bo_trung_va_sap_xep():
+    """SSI trả dòng lộn xộn và có thể trùng -> phải bỏ trùng, sắp theo ngày."""
+    dong_12 = dict(FPT_20261109, tradingDate="2026/11/12")
+    dong_09_ban_sua = dict(FPT_20261109, close="51100")
+    ket_qua = lam_sach_danh_sach_gia([dong_12, FPT_20261109, dong_09_ban_sua])
+    assert [d["trading_date"] for d in ket_qua] == ["2026-11-09", "2026-11-12"]
+    assert ket_qua[0]["close"] == 51100.0           # giữ bản xuất hiện sau cùng
+
+
+def test_lam_sach_thi_truong():
+    d = lam_sach_dong_thi_truong(HOSE_20261113, "HOSE")
+    assert d["index_value"] == pytest.approx(1734.93)
+    assert d["advances"] == 100 and d["declines"] == 189 and d["unchanged"] == 69
+    assert d["foreign_net_value"] == pytest.approx(320596913600)
+
+
+# ---------- Đọc phản hồi API ----------
+def test_trich_du_lieu_cac_dang():
+    assert trich_du_lieu({"code": 200, "msg": "", "data": [{"a": 1}]}) == [{"a": 1}]
+    assert trich_du_lieu({"code": 204, "msg": "No Content"}) == []
+    assert trich_du_lieu([{"a": 1}]) == [{"a": 1}]
+    with pytest.raises(SSIAPIError):
+        trich_du_lieu({"code": 400213, "msg": "Invalid Date/Timestamp Format"})
+
+
+# ---------- Chia khoảng ngày ----------
+def test_chia_khoang_ngay_phu_kin_khong_chong_lan():
+    doan = list(chia_khoang_ngay(date(2025, 5, 1), date(2025, 12, 31), 90))
+    assert doan[0][0] == date(2025, 5, 1) and doan[-1][1] == date(2025, 12, 31)
+    for (a1, b1), (a2, b2) in zip(doan, doan[1:]):
+        assert (a2 - b1).days == 1                  # liền nhau, không trùng, không hở
+    assert all((b - a).days < 90 for a, b in doan)
+
+
+# ---------- Lưu trữ chống trùng ----------
+def test_luu_trung_khong_nhan_doi():
+    conn = storage.ket_noi(":memory:")
+    dong = lam_sach_danh_sach_gia([FPT_20261109])
+    storage.luu_gia(conn, dong)
+    storage.luu_gia(conn, dong)                      # ghi lại lần 2
+    assert conn.execute("SELECT COUNT(*) FROM stock_daily").fetchone()[0] == 1
+    assert storage.ngay_moi_nhat_gia(conn) == "2026-11-09"

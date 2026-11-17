@@ -1,0 +1,141 @@
+"""Lưu trữ dữ liệu vào SQLite (một file duy nhất data/screener.db, không cần cài máy chủ).
+
+Chống trùng: mỗi bảng có khóa chính (mã, ngày) / (sàn, ngày). Ghi lại cùng một ngày
+sẽ THAY THẾ dòng cũ bằng dòng mới (phòng trường hợp SSI sửa dữ liệu muộn).
+"""
+import sqlite3
+from pathlib import Path
+
+import pandas as pd
+
+from src import config
+from src.data.cleaning import COT_GIA, COT_THI_TRUONG, gio_viet_nam_hien_tai
+
+_COT_GIA_SQL = ",\n    ".join(f"{c} REAL" for c in COT_GIA.values())
+_COT_TT_SQL = ",\n    ".join(f"{c} REAL" for c in COT_THI_TRUONG.values())
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS stock_daily (
+    symbol TEXT NOT NULL,
+    trading_date TEXT NOT NULL,          -- YYYY-MM-DD, ngày giao dịch tại Việt Nam
+    {_COT_GIA_SQL},
+    quality_flag TEXT,
+    implied_adj_factor REAL,
+    collected_at TEXT,                   -- thời điểm thu thập, giờ VN (+07:00)
+    PRIMARY KEY (symbol, trading_date)
+);
+CREATE TABLE IF NOT EXISTS index_daily (     -- lịch sử chính chỉ số (VN30) làm benchmark
+    symbol TEXT NOT NULL,
+    trading_date TEXT NOT NULL,
+    {_COT_GIA_SQL},
+    quality_flag TEXT,
+    implied_adj_factor REAL,
+    collected_at TEXT,
+    PRIMARY KEY (symbol, trading_date)
+);
+CREATE TABLE IF NOT EXISTS market_daily (
+    board TEXT NOT NULL,
+    trading_date TEXT NOT NULL,
+    {_COT_TT_SQL},
+    collected_at TEXT,
+    PRIMARY KEY (board, trading_date)
+);
+CREATE TABLE IF NOT EXISTS universe (
+    index_code TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    company_name TEXT,
+    icb_name TEXT,
+    updated_at TEXT,
+    PRIMARY KEY (index_code, symbol)
+);
+CREATE TABLE IF NOT EXISTS collection_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_at TEXT,
+    task TEXT,
+    rows INTEGER,
+    status TEXT,
+    note TEXT
+);
+"""
+
+
+def ket_noi(duong_dan=None) -> sqlite3.Connection:
+    duong_dan = Path(duong_dan or config.DB_PATH)
+    if str(duong_dan) != ":memory:":
+        duong_dan.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(duong_dan))
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def _ghi_nhieu(conn, bang: str, cac_dong: list) -> int:
+    if not cac_dong:
+        return 0
+    cot = list(cac_dong[0].keys())
+    sql = (f"INSERT OR REPLACE INTO {bang} ({', '.join(cot)}) "
+           f"VALUES ({', '.join('?' for _ in cot)})")
+    conn.executemany(sql, [tuple(d.get(c) for c in cot) for d in cac_dong])
+    conn.commit()
+    return len(cac_dong)
+
+
+def luu_gia(conn, cac_dong: list) -> int:
+    return _ghi_nhieu(conn, "stock_daily", cac_dong)
+
+
+def luu_chi_so(conn, cac_dong: list) -> int:
+    return _ghi_nhieu(conn, "index_daily", cac_dong)
+
+
+def luu_thi_truong(conn, cac_dong: list) -> int:
+    return _ghi_nhieu(conn, "market_daily", cac_dong)
+
+
+def luu_danh_sach_ma(conn, index_code: str, cac_ma: list, thong_tin: dict = None) -> int:
+    """Lưu danh sách mã của rổ chỉ số (thay thế danh sách cũ của rổ đó)."""
+    thong_tin = thong_tin or {}
+    bay_gio = gio_viet_nam_hien_tai()
+    conn.execute("DELETE FROM universe WHERE index_code = ?", (index_code,))
+    dong = [{"index_code": index_code, "symbol": m,
+             "company_name": thong_tin.get(m, {}).get("symbolNameVi"),
+             "icb_name": thong_tin.get(m, {}).get("icbName"),
+             "updated_at": bay_gio} for m in cac_ma]
+    return _ghi_nhieu(conn, "universe", dong)
+
+
+def ghi_nhat_ky(conn, task: str, rows: int, status: str, note: str = "") -> None:
+    conn.execute("INSERT INTO collection_log (run_at, task, rows, status, note) VALUES (?,?,?,?,?)",
+                 (gio_viet_nam_hien_tai(), task, rows, status, note[:500]))
+    conn.commit()
+
+
+def doc_danh_sach_ma(conn, index_code: str = config.CHI_SO_MAC_DINH) -> list:
+    return [r[0] for r in conn.execute(
+        "SELECT symbol FROM universe WHERE index_code = ? ORDER BY symbol", (index_code,))]
+
+
+def ngay_moi_nhat_gia(conn):
+    r = conn.execute("SELECT MAX(trading_date) FROM stock_daily").fetchone()
+    return r[0] if r else None
+
+
+def cac_ngay_da_co_thi_truong(conn, board: str) -> set:
+    return {r[0] for r in conn.execute(
+        "SELECT trading_date FROM market_daily WHERE board = ?", (board,))}
+
+
+def doc_bang(conn, bang: str) -> pd.DataFrame:
+    """Đọc cả bảng ra DataFrame (dùng cho phân tích và giao diện)."""
+    return pd.read_sql_query(f"SELECT * FROM {bang}", conn)
+
+
+def bao_cao_do_phu(conn) -> pd.DataFrame:
+    """Mỗi mã có bao nhiêu phiên, từ ngày nào đến ngày nào, bao nhiêu dòng bị gắn cờ."""
+    return pd.read_sql_query("""
+        SELECT symbol,
+               COUNT(*) AS so_phien,
+               MIN(trading_date) AS tu_ngay,
+               MAX(trading_date) AS den_ngay,
+               SUM(CASE WHEN quality_flag IS NOT NULL THEN 1 ELSE 0 END) AS so_dong_gan_co
+        FROM stock_daily GROUP BY symbol ORDER BY symbol
+    """, conn)

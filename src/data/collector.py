@@ -1,0 +1,145 @@
+"""Quy trình thu thập: SSI API -> làm sạch -> lưu SQLite.
+
+Dùng 3 nhóm API của SSI:
+  1. securitiesSummary (index=VN30) : xác định danh sách mã trong rổ VN30
+  2. securitiesSummary (symbol=...) : lịch sử giá, thanh khoản, cung-cầu, khối ngoại từng mã
+  3. indexSummary (board=HOSE)      : tổng hợp thị trường (VNINDEX, độ rộng, khối ngoại ròng)
+  (+) securitiesByBoard (HOSE)      : tên công ty, ngành ICB để hiển thị
+"""
+import logging
+from datetime import date, datetime, timedelta
+
+from src import config
+from src.data import storage
+from src.data.cleaning import (gio_viet_nam_hien_tai, lam_sach_danh_sach_gia,
+                               lam_sach_dong_thi_truong, VN_TZ)
+from src.ssi_api.client import SSIAPIError, SSIBlockedError
+
+log = logging.getLogger("collector")
+
+
+def doc_ngay(chuoi: str) -> date:
+    for dinh_dang in ("%Y/%m/%d", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(chuoi, dinh_dang).date()
+        except ValueError:
+            continue
+    raise ValueError(f"Ngày không hợp lệ: {chuoi} (dùng dạng YYYY/MM/DD)")
+
+
+def ngay_api(d: date) -> str:
+    return d.strftime(config.DINH_DANG_NGAY_API)
+
+
+def hom_nay_vn() -> date:
+    return datetime.now(VN_TZ).date()
+
+
+def chia_khoang_ngay(tu: date, den: date, so_ngay: int = config.SO_NGAY_MOI_LAN_GOI):
+    """Chia [tu, den] thành các đoạn <= so_ngay ngày để mỗi lần gọi API không quá lớn."""
+    bat_dau = tu
+    while bat_dau <= den:
+        ket_thuc = min(bat_dau + timedelta(days=so_ngay - 1), den)
+        yield bat_dau, ket_thuc
+        bat_dau = ket_thuc + timedelta(days=1)
+
+
+def lay_danh_sach_ma(client, conn, index_code: str = config.CHI_SO_MAC_DINH) -> list:
+    """Lấy danh sách mã thành phần hiện tại của rổ chỉ số từ API securitiesByBoard.
+
+    Ghi chú (đã kiểm chứng): securitiesSummary với index=VN30 trả về dữ liệu của CHÍNH
+    chỉ số VN30 chứ không phải các mã thành phần -> dùng securitiesByBoard có tham số index.
+    Kết quả chỉ được chấp nhận khi có 20-40 mã (nếu API bỏ qua tham số index và trả cả sàn
+    ~400 mã thì sẽ bị loại, tránh xếp hạng nhầm cả sàn)."""
+    cach_thu = [{"board": config.SAN_MAC_DINH, "index": index_code},
+                {"index": index_code}]
+    for params in cach_thu:
+        try:
+            cac_dong = client.get("/data/securitiesByBoard", params)
+        except SSIBlockedError:
+            raise
+        except SSIAPIError as e:
+            log.warning("securitiesByBoard %s lỗi: %s", params, e)
+            continue
+        cac_ma = sorted({(d.get("symbol") or "").strip().upper() for d in cac_dong} - {"", index_code})
+        if 20 <= len(cac_ma) <= 40:
+            thong_tin = {(d.get("symbol") or "").upper(): d for d in cac_dong}
+            if len(cac_ma) != 30 and index_code == "VN30":
+                log.warning("Rổ VN30 trả về %d mã (kỳ vọng 30)", len(cac_ma))
+            storage.luu_danh_sach_ma(conn, index_code, cac_ma, thong_tin)
+            log.info("Rổ %s gồm %d mã (nguồn: securitiesByBoard %s): %s",
+                     index_code, len(cac_ma), params, ", ".join(cac_ma))
+            storage.ghi_nhat_ky(conn, f"danh_sach_{index_code}", len(cac_ma), "OK", str(params))
+            return cac_ma
+        log.warning("securitiesByBoard %s trả về %d mã -> không phải danh sách rổ %s",
+                    params, len(cac_ma), index_code)
+
+    # Không lấy được từ API: dùng danh sách đã lưu lần trước (nếu có)
+    da_luu = storage.doc_danh_sach_ma(conn, index_code)
+    if da_luu:
+        log.warning("Dùng danh sách %s đã lưu trước đó (%d mã)", index_code, len(da_luu))
+        return da_luu
+    storage.ghi_nhat_ky(conn, f"danh_sach_{index_code}", 0, "LOI", "khong lay duoc thanh phan")
+    raise SSIAPIError(f"Không lấy được danh sách mã thành phần của {index_code} từ API.")
+
+
+def thu_thap_chi_so(client, conn, tu: date, den: date,
+                    index_code: str = config.CHI_SO_MAC_DINH) -> int:
+    """Lịch sử của chính chỉ số (VN30) - dùng làm mốc so sánh (benchmark) trong backtest."""
+    so_dong = 0
+    for a, b in chia_khoang_ngay(tu, den):
+        tho = client.securities_summary(ngay_api(a), ngay_api(b), index=index_code)
+        so_dong += storage.luu_chi_so(conn, lam_sach_danh_sach_gia(tho))
+    log.info("Chỉ số %s: lưu %d phiên", index_code, so_dong)
+    storage.ghi_nhat_ky(conn, f"chi_so_{index_code}", so_dong, "OK", f"{tu}..{den}")
+    return so_dong
+
+
+def thu_thap_gia(client, conn, cac_ma: list, tu: date, den: date) -> dict:
+    """Tải dữ liệu từng mã theo từng đoạn thời gian. Một mã lỗi không làm dừng cả quy trình."""
+    ket_qua = {}
+    for i, ma in enumerate(cac_ma, 1):
+        so_dong = 0
+        try:
+            for a, b in chia_khoang_ngay(tu, den):
+                tho = client.securities_summary(ngay_api(a), ngay_api(b), symbol=ma)
+                so_dong += storage.luu_gia(conn, lam_sach_danh_sach_gia(tho))
+            ket_qua[ma] = so_dong
+            log.info("[%d/%d] %s: lưu %d dòng", i, len(cac_ma), ma, so_dong)
+            storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "OK", f"{tu}..{den}")
+        except SSIBlockedError:
+            storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "BI_CHAN")
+            raise                                  # bị chặn thì dừng hẳn
+        except SSIAPIError as e:
+            ket_qua[ma] = so_dong
+            log.error("[%d/%d] %s: LỖI %s", i, len(cac_ma), ma, e)
+            storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "LOI", str(e))
+    return ket_qua
+
+
+def thu_thap_thi_truong(client, conn, tu: date, den: date,
+                        board: str = config.SAN_MAC_DINH, lay_lai_tu: date = None) -> int:
+    """Tải tổng hợp sàn từng ngày làm việc. Bỏ qua ngày đã có trong CSDL (trừ các ngày
+    từ lay_lai_tu trở đi - lấy lại để cập nhật dữ liệu đến muộn)."""
+    da_co = storage.cac_ngay_da_co_thi_truong(conn, board)
+    so_dong, so_ngay_nghi, d = 0, 0, tu
+    while d <= den:
+        if d.weekday() < 5:                         # bỏ thứ Bảy, Chủ nhật
+            can_lay = d.isoformat() not in da_co or (lay_lai_tu and d >= lay_lai_tu)
+            if can_lay:
+                try:
+                    tho = client.index_summary(board, ngay_api(d))
+                    sach = [x for x in (lam_sach_dong_thi_truong(t, board) for t in tho) if x]
+                    if sach:
+                        so_dong += storage.luu_thi_truong(conn, sach)
+                    else:
+                        so_ngay_nghi += 1           # ngày lễ / chưa có dữ liệu
+                except SSIBlockedError:
+                    raise
+                except SSIAPIError as e:
+                    log.error("Tổng hợp %s ngày %s: LỖI %s", board, d, e)
+        d += timedelta(days=1)
+    log.info("Tổng hợp sàn %s: lưu %d ngày, %d ngày không có dữ liệu (nghỉ lễ)",
+             board, so_dong, so_ngay_nghi)
+    storage.ghi_nhat_ky(conn, f"thi_truong_{board}", so_dong, "OK", f"{tu}..{den}")
+    return so_dong
