@@ -116,6 +116,10 @@ def lam_sach_dong_gia(tho: dict, thoi_diem_thu_thap: str = None):
         co.append("khoi_luong_am")
     if dong["foreign_buy_value"] is None or dong["foreign_sell_value"] is None:
         co.append("thieu_khoi_ngoai")
+    if dong["foreign_room_remain"] is not None and dong["foreign_room_remain"] < 0:
+        co.append("room_ngoai_am")          # khối ngoại sở hữu vượt giới hạn
+    if dong["foreign_room_total"] == 0:
+        co.append("tong_room_bang_0")
     dong["quality_flag"] = ";".join(co) if co else None
 
     # Hệ số điều chỉnh ngầm = giá trị thực / (giá bình quân đã điều chỉnh x khối lượng).

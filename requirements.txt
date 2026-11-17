@@ -6,3 +6,4 @@ scipy>=1.11
 streamlit>=1.38
 plotly>=5.20
 pytest>=8.0
+ssi-sdk>=3.3

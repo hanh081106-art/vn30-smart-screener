@@ -1,0 +1,69 @@
+"""Kiểm thử bộ ghi dữ liệu trong phiên. Thông điệp mô phỏng có cùng cấu trúc với thông điệp
+THẬT nhận được ngày 17/11/2026 (FPT, HPG)."""
+import time
+from dataclasses import dataclass, field
+
+from src.data.intraday import BoGhi, chuan_hoa_thoi_gian, ket_noi_intraday, phan_tich_thong_diep
+
+
+@dataclass
+class QuoteMessage:
+    trading_time: str
+    symbol: str
+    bid_prices: list = field(default_factory=list)
+    bid_volumes: list = field(default_factory=list)
+    ask_prices: list = field(default_factory=list)
+    ask_volumes: list = field(default_factory=list)
+
+
+@dataclass
+class TradeMessage:
+    trading_time: str
+    symbol: str
+    price: float
+    quantity: float
+    side: str
+    total_volume: float
+    open: float = 0
+    high: float = 0
+    low: float = 0
+    avg: float = 0
+
+
+Q_FPT = QuoteMessage("2026/11/17 10:43:08", "FPT", [49350, 49300, 49250, 0], [88500, 181300, 102700, 0],
+                     [49400, 49450, 49500, 0], [4000, 79000, 91200, 0])
+T_HPG = TradeMessage("2026/11/17 10:43:11.136", "HPG", 20950, 300, "B", 4534200, 20950, 21000, 20900, 20929.47)
+
+
+def test_thoi_gian_gio_viet_nam():
+    assert chuan_hoa_thoi_gian("2026/11/17 10:43:08") == "2026-11-17T10:43:08.000+07:00"
+    assert chuan_hoa_thoi_gian("2026/11/17 10:43:11.136") == "2026-11-17T10:43:11.136+07:00"
+
+
+def test_phan_tich_quote_va_trade():
+    bang, d = phan_tich_thong_diep(Q_FPT)
+    assert bang == "quotes" and d["bid1"] == 49350 and d["askv1"] == 4000 and d["bidv3"] == 102700
+    bang, d = phan_tich_thong_diep(T_HPG)
+    assert bang == "trades" and d["side"] == "B" and d["total_volume"] == 4534200
+
+
+def test_loai_thong_diep_bat_thuong():
+    xau = QuoteMessage("2026/11/17 10:43:08", "FPT", [49500, 0, 0], [1, 0, 0], [49400, 0, 0], [1, 0, 0])
+    assert phan_tich_thong_diep(xau) == (None, "gia_mua_>=_gia_ban")
+    assert phan_tich_thong_diep(TradeMessage("2026/11/17 10:00:00", "HPG", 0, 100, "B", 1))[0] is None
+    assert phan_tich_thong_diep({"method": "subscribe"}) == (None, "thong_diep_he_thong")
+
+
+def test_bo_ghi_chong_trung_khi_ket_noi_lai():
+    conn = ket_noi_intraday(":memory:")
+    bg = BoGhi(conn)
+    bg.bat_dau()
+    for _ in range(3):                 # cùng một lệnh khớp gửi lại 3 lần (do kết nối lại)
+        bg.nhan(T_HPG)
+    bg.nhan(Q_FPT)
+    bg.su_kien("connected")
+    time.sleep(1.3)
+    bg.dung()
+    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM quotes").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM stream_events").fetchone()[0] >= 1
