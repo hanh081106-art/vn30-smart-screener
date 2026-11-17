@@ -29,6 +29,7 @@ jobs:
         env:
           SSI_API_KEY: ${{ secrets.SSI_API_KEY }}
           SSI_API_SECRET: ${{ secrets.SSI_API_SECRET }}
+          TZ: Asia/Ho_Chi_Minh
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then DEN="${{ inputs.den_gio }}";
           elif [ "$(TZ=Asia/Ho_Chi_Minh date +%H)" -lt 12 ]; then DEN="11:35"; else DEN="14:35"; fi
