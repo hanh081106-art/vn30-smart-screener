@@ -2,15 +2,26 @@
 # Key SSI lấy từ GitHub Secrets (Settings > Secrets and variables > Actions), không nằm trong mã nguồn.
 name: Ghi du lieu trong phien
 
+# GitHub KHÔNG đảm bảo chạy đúng giờ hẹn (có thể trễ/bỏ qua khi máy chủ đông), nên mỗi buổi có
+# 3 giờ hẹn dự phòng. Chỉ một lượt chạy tại một thời điểm (concurrency); lượt đến sau khi buổi đã
+# ghi xong sẽ tự kết thúc sau vài giây vì đã quá giờ dừng.
 on:
   schedule:
-    - cron: "45 1 * * 1-5"    # 08:45 giờ VN, thứ Hai - thứ Sáu -> ghi phiên sáng đến 11:35
-    - cron: "45 5 * * 1-5"    # 12:45 giờ VN -> ghi phiên chiều đến 14:35
+    - cron: "35 1 * * 1-5"    # 08:35 giờ VN, thứ Hai - thứ Sáu -> ghi phiên sáng đến 11:35
+    - cron: "50 1 * * 1-5"    # 08:50 (dự phòng)
+    - cron: "5 2 * * 1-5"     # 09:05 (dự phòng)
+    - cron: "35 5 * * 1-5"    # 12:35 giờ VN -> ghi phiên chiều đến 14:35
+    - cron: "50 5 * * 1-5"    # 12:50 (dự phòng)
+    - cron: "5 6 * * 1-5"     # 13:05 (dự phòng)
   workflow_dispatch:           # bấm chạy tay (dùng để thử)
     inputs:
       den_gio:
         description: "Dừng lúc HH:MM (giờ VN)"
         default: "15:00"
+
+concurrency:
+  group: ghi-trong-phien
+  cancel-in-progress: false
 
 jobs:
   ghi:
@@ -33,6 +44,13 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then DEN="${{ inputs.den_gio }}";
           elif [ "$(TZ=Asia/Ho_Chi_Minh date +%H)" -lt 12 ]; then DEN="11:35"; else DEN="14:35"; fi
+          # Kế hoạch kiểm định H1 chỉ dùng dữ liệu đến hết 24/11/2026 -> sau ngày đó không ghi nữa
+          # (tiết kiệm phút chạy miễn phí; vẫn có thể bấm chạy tay nếu cần)
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [[ "$(TZ=Asia/Ho_Chi_Minh date +%F)" > "2026-11-24" ]]; then
+            echo "Đã hết giai đoạn thu thập (sau 24/11/2026), không ghi."; exit 0; fi
+          BAY_GIO="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [[ "$BAY_GIO" > "$DEN" ]]; then
+            echo "Đã quá $DEN - buổi này đã kết thúc, bỏ qua lượt chạy dự phòng."; exit 0; fi
           echo "Ghi đến $DEN (giờ VN)"
           python ghi_du_lieu_trong_phien.py --den "$DEN"
       - name: Lưu dữ liệu đã ghi (tải về ở tab Actions)

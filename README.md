@@ -35,7 +35,9 @@
 - Lần đầu: tự cài thư viện (3–5 phút, cần Internet). Các lần sau: vài giây.
 - Trình duyệt tự mở trang **http://localhost:8501**. Nếu không tự mở, hãy gõ địa chỉ đó vào trình duyệt.
 - **Không đóng cửa sổ đen** trong lúc dùng web. Muốn tắt web: đóng cửa sổ đó.
-- Windows có thể hiện cảnh báo "Windows protected your PC" → bấm **More info** → **Run anyway**.
+- Windows có thể hiện cảnh báo vì file không có chữ ký số (bình thường với file .bat tự viết; nội dung file là các lệnh dạng chữ, mở bằng Notepad để xem):
+  - "Windows protected your PC" → bấm **More info** → **Run anyway**.
+  - "Open File - Security Warning" → bấm **Run**. Để không hỏi lại: nhấp phải `CHAY_WEB.bat` → **Properties** → tick **Unblock** → **OK**.
 
 ### Bước 4 (tùy chọn). Bật dữ liệu trực tiếp
 Không có key, web vẫn chạy đầy đủ bằng **dữ liệu thật đã lưu sẵn** (thanh trạng thái ghi rõ "dữ liệu đến phiên …").
@@ -69,7 +71,7 @@ streamlit run app.py
 | `python ghi_du_lieu_trong_phien.py` | Ghi WebSocket trong phiên mà không cần mở web |
 | `python chay_backtest.py` | Backtest phiên bản 1, xuất CSV vào `ket_qua/` |
 | `python chay_kiem_dinh.py` | Kiểm định H2, H3 theo kế hoạch đăng ký trước |
-| `python -m pytest -v` | Chạy 38 kiểm thử tự động |
+| `python -m pytest -v` | Chạy 39 kiểm thử tự động |
 | `python cap_nhat_du_lieu_mau.py` | Sao chép dữ liệu hiện tại sang `data_sample/` |
 
 ---
@@ -105,7 +107,7 @@ vn30-smart-screener/
 ├── src/finance/              # nhân tố, điểm, phân tích trong phiên
 ├── src/analytics/            # backtest, kiểm định, bằng chứng, chất lượng dữ liệu
 ├── src/app/                  # đăng nhập, dịch vụ nền
-├── tests/                    # 38 kiểm thử tự động
+├── tests/                    # 39 kiểm thử tự động
 ├── docs/ke_hoach_kiem_dinh.md  # kế hoạch kiểm định đăng ký trước (17/11/2026)
 ├── data_sample/screener.db   # dữ liệu THẬT đã thu thập (để chạy không cần key)
 └── .env.example              # mẫu cấu hình (không chứa key thật)

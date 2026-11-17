@@ -104,3 +104,11 @@ def test_luu_cai_dat():
     auth.dang_ky(conn, "user_a", "abcdef")
     auth.luu_cai_dat(conn, "user_a", {"theo_doi": ["FPT", "HPG"], "bo_trong_so": "Phòng thủ"})
     assert auth.doc_cai_dat(conn, "user_a")["theo_doi"] == ["FPT", "HPG"]
+
+
+def test_phan_vi_va_chuoi_lien_tiep():
+    from src.analytics.market_state import chuoi_lien_tiep, phan_vi
+    s = pd.Series([1, 2, 3, 4, 5])
+    assert phan_vi(s, 4) == 80
+    assert chuoi_lien_tiep(pd.Series([-1, 2, 3, -4, -5, -6])) == (3, -1)
+    assert chuoi_lien_tiep(pd.Series([5, 1, 2])) == (3, 1)

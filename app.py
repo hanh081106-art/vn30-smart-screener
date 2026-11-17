@@ -18,6 +18,7 @@ from src.analytics import backtest as bt
 from src.analytics import evidence as ev
 from src.analytics import kiem_dinh as kd
 from src.analytics.data_quality import bao_cao_chat_luong
+from src.analytics.market_state import nhan_dinh
 from src.analytics.pipeline import doc_du_lieu, tinh_toan
 from src.app import auth
 from src.app.services import DichVuNen, gio_vn, trong_gio_giao_dich
@@ -27,15 +28,14 @@ from src.finance import realtime as rt
 from src.finance.factors import NHAN_TO, TEN_NHAN_TO
 from src.finance.scoring import bang_xep_hang, giai_thich
 
-st.set_page_config(page_title="VN30 Smart Screener", page_icon="📊", layout="wide")
+st.set_page_config(page_title="VN30 Smart Screener", page_icon="📊", layout="wide",
+                   initial_sidebar_state="expanded")
 load_dotenv()
 
 # Bảng màu đã kiểm định (dataviz reference palette): 3 màu phân loại đầu, cặp phân kỳ xanh-đỏ, màu trạng thái
 MAU_1, MAU_2, MAU_3 = "#2a78d6", "#eb6834", "#1baf7a"
 MAU_DUONG, MAU_AM, MAU_TRUNG_TINH = "#2a78d6", "#e34948", "#9a9993"
 ICON_MUC = {"Cao": "🔴 Cao", "Trung bình": "🟡 Trung bình", "Thấp": "🟢 Thấp"}
-TRANG = ["🏠 Tổng quan thị trường", "⚠️ Cảnh báo rủi ro tuần tới", "🏆 Bộ lọc đa nhân tố",
-         "⚡ Trong phiên (thời gian thực)", "🔬 Kiểm chứng", "📋 Chất lượng dữ liệu", "📖 Phương pháp & giới hạn"]
 NGAY_CHOT_H1 = "2026-11-24"
 
 
@@ -156,10 +156,10 @@ def trong_so_hien_tai():
 
 
 # ======================= Thanh bên =======================
-def thanh_ben(du):
+def thanh_ben(du):  # tài khoản, cài đặt, kết nối SSI
     ss = st.session_state
     st.sidebar.title("📊 VN30 Smart Screener")
-    trang = st.sidebar.radio("Trang", TRANG, label_visibility="collapsed")
+    st.sidebar.caption("Chọn trang ở thanh điều hướng phía trên.")
 
     st.sidebar.divider()
     conn_u = auth.ket_noi_users()
@@ -233,7 +233,6 @@ def thanh_ben(du):
             if st.button("Kết nối"):
                 ss["key"], ss["secret"] = k.strip(), s.strip()
                 st.rerun()
-    return trang
 
 
 # ======================= Thanh trạng thái =======================
@@ -267,15 +266,34 @@ def thanh_trang_thai(du, dv):
 
 
 # ======================= Các trang =======================
-def trang_tong_quan(du, tt):
+def trang_tong_quan(du, tt, tt_mac_dinh):
     st.header("🏠 Tổng quan thị trường")
     st.markdown("**VN30 Smart Screener** giúp **nhà đầu tư cá nhân** theo dõi 30 cổ phiếu lớn nhất HOSE "
                 "qua 5 nhân tố tài chính, **cảnh báo rủi ro tuần tới** (đã kiểm chứng) và áp lực mua/bán "
                 "trong phiên theo thời gian thực. *Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.*")
     m = du["market"]
-    if m.empty:
-        st.warning("Chưa có dữ liệu tổng hợp thị trường.")
+    if len(m) < 50:
+        st.warning("Chưa đủ dữ liệu tổng hợp thị trường (cần ≥ 50 phiên).")
         return
+    nd = nhan_dinh(m, tt["bang"]["close"], tt["nt"]["_ret"])
+
+    # ---------- Nhận định trạng thái ----------
+    hop = {"Tích cực": st.success, "Tiêu cực": st.error, "Trung tính": st.warning}[nd["ket_luan"]]
+    hop(f"### Trạng thái thị trường phiên {nd['ngay']}: **{nd['ket_luan']}** (điểm {nd['diem']:+d} / 4)")
+    with st.container(border=True):
+        for ten, diem, mo_ta in nd["tin_hieu"]:
+            icon = "🟢" if diem > 0 else ("🔴" if diem < 0 else "⚪")
+            st.markdown(f"{icon} **{ten}:** {mo_ta}")
+        st.markdown(f"ℹ️ **Thanh khoản:** {nd['thanh_khoan']}")
+        rr = nd["rui_ro_ro"]
+        st.markdown(f"⚠️ **Rủi ro chung rổ VN30:** biến động dự báo bình quân {rr['gia_tri'] * 100:.1f}%/năm, "
+                    f"cao hơn {rr['phan_vi']:.0f}% số phiên trong lịch sử "
+                    f"({'thị trường đang biến động mạnh' if rr['phan_vi'] >= 70 else 'mức biến động bình thường' if rr['phan_vi'] > 30 else 'thị trường đang khá yên'}).")
+        st.caption("Quy tắc: mỗi tín hiệu +1 (🟢) / −1 (🔴) / 0 (⚪); tổng ≥ +2 → Tích cực, ≤ −2 → Tiêu cực. "
+                   "Độ rộng tính điểm khi tỷ lệ mã tăng cao hơn 60% hoặc thấp hơn 40% số phiên lịch sử (phân vị). "
+                   "Đây là MÔ TẢ trạng thái, không phải dự báo.")
+
+    # ---------- Chỉ số chính ----------
     cuoi, idx = m.iloc[-1], du["index"]
     c = st.columns(5)
     c[0].metric(f"VNINDEX ({cuoi['trading_date']})", f"{cuoi['index_value']:,.2f}", f"{cuoi['index_change_pct']:+.2f}%")
@@ -288,15 +306,39 @@ def trang_tong_quan(du, tt):
     c[4].metric("GT khớp lệnh HOSE", f"{cuoi['match_value'] / 1e9:,.0f} tỷ",
                 f"{(cuoi['match_value'] / tb20 - 1) * 100:+.0f}% so với TB 20 phiên", delta_color="off")
 
+    # ---------- Lối tắt tới phần phân tích ----------
+    rr_bang = ev.du_bao_rui_ro(tt_mac_dinh["nt"])
+    bx = bang_xep_hang(tt["nt"], tt["kq"], du["lich"][-1])
+    ls = (tt["bang"]["close"].iloc[-1] / tt["bang"]["close"].iloc[-2] - 1).dropna().sort_values()
+    k = st.columns(3)
+    with k[0], st.container(border=True):
+        st.markdown("**⚠️ Rủi ro dự báo cao nhất tuần tới**")
+        st.markdown(" · ".join(f"**{ma}** {v * 100:.0f}%" for ma, v in rr_bang["rui_ro_du_bao_nam"].head(5).items()))
+        st.caption("Biến động năm hóa dự báo (EWMA). Chi tiết & độ tin cậy: trang ⚠️ Cảnh báo rủi ro.")
+    with k[1], st.container(border=True):
+        st.markdown("**🏆 Điểm đa nhân tố cao nhất**")
+        st.markdown(" · ".join(f"**{ma}** {v:+.2f}" for ma, v in bx["diem"].dropna().head(5).items()))
+        st.caption("Mô tả trạng thái, không dự báo lợi suất. Chi tiết: trang 🏆 Bộ lọc.")
+    with k[2], st.container(border=True):
+        st.markdown(f"**📈 Biến động mạnh nhất VN30 phiên {du['lich'][-1]}**")
+        st.markdown("Tăng: " + " · ".join(f"**{ma}** {v * 100:+.1f}%" for ma, v in ls.tail(3)[::-1].items()))
+        st.markdown("Giảm: " + " · ".join(f"**{ma}** {v * 100:+.1f}%" for ma, v in ls.head(3).items()))
+
+    # ---------- Biểu đồ ----------
     khoang = st.radio("Khoảng thời gian", ["1 tháng", "3 tháng", "6 tháng", "1 năm", "Tất cả"], index=2, horizontal=True)
     so_phien = {"1 tháng": 21, "3 tháng": 63, "6 tháng": 126, "1 năm": 250, "Tất cả": len(m)}[khoang]
+    m = m.assign(ma20=m["index_value"].rolling(20).mean(), ma50=m["index_value"].rolling(50).mean(),
+                 rong=m["advances"] - m["declines"])
+    m["rong_tb5"] = m["rong"].rolling(5).mean()
     mm = m.tail(so_phien)
     trai, phai = st.columns(2)
     with trai:
-        fig = go.Figure(go.Scatter(x=mm["trading_date"], y=mm["index_value"], mode="lines",
-                                   line=dict(color=MAU_1, width=2), name="VNINDEX",
-                                   hovertemplate="%{x}: %{y:,.2f}<extra></extra>"))
-        fig.update_layout(title="VNINDEX")
+        fig = go.Figure()
+        for cot, ten, mau, rong in [("index_value", "VNINDEX", MAU_1, 2), ("ma20", "TB 20 phiên", MAU_2, 1.5),
+                                    ("ma50", "TB 50 phiên", MAU_3, 1.5)]:
+            fig.add_trace(go.Scatter(x=mm["trading_date"], y=mm[cot], mode="lines", name=ten,
+                                     line=dict(color=mau, width=rong), hovertemplate=ten + ": %{y:,.0f}<extra></extra>"))
+        fig.update_layout(title="VNINDEX và đường trung bình 20 / 50 phiên")
         ve(fig)
     with phai:
         gt = mm["foreign_net_value"] / 1e9
@@ -304,12 +346,95 @@ def trang_tong_quan(du, tt):
                                hovertemplate="%{x}: %{y:+,.0f} tỷ<extra></extra>", name="Khối ngoại ròng"))
         fig.update_layout(title="Khối ngoại mua ròng trên HOSE (tỷ đồng; xanh = mua ròng, đỏ = bán ròng)")
         ve(fig)
-    fig = go.Figure(go.Scatter(x=mm["trading_date"], y=mm["advances"] - mm["declines"], mode="lines",
-                               line=dict(color=MAU_1, width=2), name="Tăng − Giảm",
-                               hovertemplate="%{x}: %{y:+.0f} mã<extra></extra>"))
-    fig.add_hline(y=0, line_color=MAU_TRUNG_TINH)
-    fig.update_layout(title="Độ rộng thị trường: số mã tăng trừ số mã giảm (HOSE)", height=300)
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=mm["trading_date"], y=mm["rong"], name="Tăng − Giảm (từng phiên)",
+                         marker_color=np.where(mm["rong"] >= 0, MAU_DUONG, MAU_AM), opacity=0.55,
+                         hovertemplate="%{x}: %{y:+.0f} mã<extra></extra>"))
+    fig.add_trace(go.Scatter(x=mm["trading_date"], y=mm["rong_tb5"], mode="lines", name="Trung bình 5 phiên",
+                             line=dict(color=MAU_TRUNG_TINH, width=2), hovertemplate="TB 5 phiên: %{y:+.0f}<extra></extra>"))
+    fig.update_layout(title="Độ rộng thị trường HOSE: số mã tăng trừ số mã giảm", height=320)
     ve(fig)
+
+
+def trang_chi_tiet(du, tt, tt_mac_dinh):
+    st.header("🔎 Chi tiết cổ phiếu")
+    ten = du["universe"].set_index("symbol")
+    cac_ma = sorted(du["stock"]["symbol"].unique())
+    theo_doi = st.session_state["cai_dat"]["theo_doi"]
+    mac_dinh = theo_doi[0] if theo_doi else cac_ma[0]
+    ma = st.selectbox("Chọn mã", cac_ma, index=cac_ma.index(mac_dinh))
+    if ma in ten.index:
+        st.markdown(f"**{ten.loc[ma, 'company_name'] or ma}** · Ngành: {ten.loc[ma, 'icb_name'] or '—'}")
+    s = du["stock"][du["stock"]["symbol"] == ma].sort_values("trading_date")
+    if s.empty:
+        st.warning("Không có dữ liệu cho mã này.")
+        return
+    ngay = du["lich"][-1]
+    bx = bang_xep_hang(tt["nt"], tt["kq"], ngay)
+    rr = ev.du_bao_rui_ro(tt_mac_dinh["nt"])
+    cuoi = s.iloc[-1]
+    truoc = s.iloc[-2] if len(s) > 1 else cuoi
+    c = st.columns(6)
+    c[0].metric(f"Giá đóng cửa ({cuoi['trading_date']})", f"{cuoi['close']:,.0f}", pct(cuoi["close"] / truoc["close"] - 1))
+    c[1].metric("GT khớp phiên", f"{cuoi['match_value'] / 1e9:,.0f} tỷ")
+    c[2].metric("ADTV20", f"{bx.loc[ma, 'adtv20_ty']:,.0f} tỷ" if ma in bx.index and pd.notna(bx.loc[ma, "adtv20_ty"]) else "—")
+    room = bx.loc[ma, "room_con_lai"] if ma in bx.index else np.nan
+    c[3].metric("Room ngoại còn lại", "—" if pd.isna(room) else f"{room * 100:.1f}%")
+    if ma in rr.index:
+        c[4].metric("Rủi ro dự báo tuần tới", f"{rr.loc[ma, 'rui_ro_du_bao_nam'] * 100:.1f}%/năm",
+                    ICON_MUC[rr.loc[ma, "muc"]], delta_color="off")
+    if ma in bx.index and pd.notna(bx.loc[ma, "diem"]):
+        c[5].metric("Hạng đa nhân tố", f"{bx.loc[ma, 'hang']:.0f}/{bx['diem'].notna().sum()}", f"điểm {bx.loc[ma, 'diem']:+.2f}",
+                    delta_color="off")
+    if ma in bx.index and bx.loc[ma, "ghi_chu"]:
+        st.warning(bx.loc[ma, "ghi_chu"])
+
+    khoang = st.radio("Khoảng thời gian", ["1 tháng", "3 tháng", "6 tháng", "1 năm", "Tất cả"], index=2,
+                      horizontal=True, key="khoang_ct")
+    so_phien = {"1 tháng": 21, "3 tháng": 63, "6 tháng": 126, "1 năm": 250, "Tất cả": len(s)}[khoang]
+    s = s.assign(tb20=s["close"].rolling(20, min_periods=15).mean(),
+                 fnet=(s["foreign_buy_value"] - s["foreign_sell_value"]) / 1e9)
+    ss = s.tail(so_phien)
+    trai, phai = st.columns(2)
+    with trai:
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=ss["trading_date"], y=ss["close"], mode="lines", name="Giá đóng cửa",
+                                 line=dict(color=MAU_1, width=2), hovertemplate="%{x}: %{y:,.0f}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=ss["trading_date"], y=ss["tb20"], mode="lines", name="TB 20 phiên",
+                                 line=dict(color=MAU_2, width=1.5), hovertemplate="TB20: %{y:,.0f}<extra></extra>"))
+        fig.update_layout(title=f"{ma}: giá đóng cửa (đã điều chỉnh) và TB 20 phiên")
+        ve(fig)
+    with phai:
+        fig = go.Figure(go.Bar(x=ss["trading_date"], y=ss["match_value"] / 1e9, marker_color=MAU_1,
+                               hovertemplate="%{x}: %{y:,.0f} tỷ<extra></extra>"))
+        fig.update_layout(title=f"{ma}: giá trị khớp lệnh (tỷ đồng)")
+        ve(fig)
+    trai, phai = st.columns(2)
+    with trai:
+        fig = go.Figure(go.Bar(x=ss["trading_date"], y=ss["fnet"],
+                               marker_color=np.where(ss["fnet"].fillna(0) >= 0, MAU_DUONG, MAU_AM),
+                               hovertemplate="%{x}: %{y:+,.1f} tỷ<extra></extra>"))
+        fig.update_layout(title=f"{ma}: khối ngoại mua ròng (tỷ; trống = SSI không có dữ liệu)")
+        ve(fig)
+    with phai:
+        if ma in bx.index:
+            dong = bx.loc[ma]
+            z = [dong[f"z_{k}"] for k in NHAN_TO]
+            nhan = [TEN_NHAN_TO[k].split(" (")[0] for k in NHAN_TO]
+            fig = go.Figure(go.Bar(x=z, y=nhan, orientation="h",
+                                   marker_color=[MAU_DUONG if (v or 0) >= 0 else MAU_AM for v in z],
+                                   hovertemplate="%{y}: z = %{x:+.2f}<extra></extra>"))
+            fig.add_vline(x=0, line_color=MAU_TRUNG_TINH)
+            fig.update_layout(title=f"{ma}: điểm z 5 nhân tố so với rổ VN30 (phiên {ngay})", xaxis=dict(range=[-3.2, 3.2]))
+            ve(fig)
+            st.markdown(giai_thich(dong))
+    hang_ls = tt["kq"]["diem"].rank(axis=1, ascending=False)[ma].dropna().tail(so_phien)
+    if not hang_ls.empty:
+        fig = go.Figure(go.Scatter(x=hang_ls.index, y=hang_ls.values, mode="lines", line=dict(color=MAU_1, width=2),
+                                   hovertemplate="%{x}: hạng %{y:.0f}<extra></extra>"))
+        fig.update_layout(title=f"{ma}: thứ hạng đa nhân tố theo thời gian (1 = cao nhất)", height=280,
+                          yaxis=dict(autorange="reversed"))
+        ve(fig)
 
 
 def trang_rui_ro(du, tt, bc):
@@ -389,30 +514,15 @@ def trang_bo_loc(du, tt):
         "ADTV20 (tỷ)": st.column_config.NumberColumn(format="%.0f"),
         "Room ngoại còn": st.column_config.NumberColumn(format="%.0f%%")})
 
-    ma = st.selectbox("Xem chi tiết mã", list(bx.index))
-    dong = bx.loc[ma]
-    trai, phai = st.columns(2)
-    with trai:
-        z = [dong[f"z_{k}"] for k in NHAN_TO]
-        nhan = [TEN_NHAN_TO[k].split(" (")[0] for k in NHAN_TO]
-        fig = go.Figure(go.Bar(x=z, y=nhan, orientation="h",
-                               marker_color=[MAU_DUONG if (v or 0) >= 0 else MAU_AM for v in z],
-                               hovertemplate="%{y}: z = %{x:+.2f}<extra></extra>"))
-        fig.add_vline(x=0, line_color=MAU_TRUNG_TINH)
-        fig.update_layout(title=f"{ma}: điểm z từng nhân tố (phiên {ngay})", height=320,
-                          xaxis=dict(range=[-3.2, 3.2]))
-        ve(fig)
-        st.markdown(f"**Hạng {dong['hang']:.0f}/{bx['diem'].notna().sum()}**, điểm {dong['diem']:+.2f}. "
-                    + giai_thich(dong))
-        if dong["ghi_chu"]:
-            st.warning(dong["ghi_chu"])
-    with phai:
-        hang_ls = tt["kq"]["diem"].rank(axis=1, ascending=False)[ma].dropna().tail(120)
-        fig = go.Figure(go.Scatter(x=hang_ls.index, y=hang_ls.values, mode="lines", line=dict(color=MAU_1, width=2),
-                                   hovertemplate="%{x}: hạng %{y:.0f}<extra></extra>", name="Hạng"))
-        fig.update_layout(title=f"{ma}: thứ hạng 120 phiên gần nhất (1 = cao nhất)", height=320,
-                          yaxis=dict(autorange="reversed"))
-        ve(fig)
+    d = bx["diem"].dropna().sort_values()
+    fig = go.Figure(go.Bar(x=d.values, y=d.index, orientation="h",
+                           marker_color=np.where(d.values >= 0, MAU_DUONG, MAU_AM),
+                           hovertemplate="%{y}: điểm %{x:+.2f}<extra></extra>"))
+    fig.add_vline(x=0, line_color=MAU_TRUNG_TINH)
+    fig.update_layout(title=f"Điểm tổng hợp phiên {ngay} (xanh = trên trung bình rổ, đỏ = dưới)",
+                      height=max(400, 22 * len(d)))
+    ve(fig)
+    st.caption("Xem phân tích riêng từng mã ở trang 🔎 Chi tiết cổ phiếu.")
     with st.expander("Định nghĩa 5 nhân tố"):
         st.markdown("""
 | Nhân tố | Công thức | Ý nghĩa |
@@ -672,26 +782,29 @@ def main():
     if not du["lich"]:
         st.error("Cơ sở dữ liệu chưa có phiên giao dịch nào.")
         st.stop()
-    trang = thanh_ben(du)
+    thanh_ben(du)
     thanh_trang_thai(du, dv)
     cd = ss["cai_dat"]
     tt = tinh(mtime, tuple(trong_so_hien_tai().items()), cd["nguong_adtv_ty"] * 1e9)
 
-    if trang == TRANG[0]:
-        trang_tong_quan(du, tt)
-    elif trang == TRANG[1]:
-        trang_rui_ro(du, tinh(mtime, tuple(config.BO_TRONG_SO["Cân bằng"].items()), config.NGUONG_ADTV_TOI_THIEU),
-                     bang_chung(mtime))
-    elif trang == TRANG[2]:
-        trang_bo_loc(du, tt)
-    elif trang == TRANG[3]:
-        trang_trong_phien(du, tt, dv)
-    elif trang == TRANG[4]:
-        trang_kiem_chung(du, tt, bang_chung(mtime))
-    elif trang == TRANG[5]:
-        trang_chat_luong(du)
-    else:
-        trang_phuong_phap()
+    tt_mac_dinh = tinh(mtime, tuple(config.BO_TRONG_SO["Cân bằng"].items()), config.NGUONG_ADTV_TOI_THIEU)
+    cac_trang = [
+        st.Page(lambda: trang_tong_quan(du, tt, tt_mac_dinh), title="Thị trường", icon="🏠",
+                url_path="thi-truong", default=True),
+        st.Page(lambda: trang_bo_loc(du, tt), title="Bộ lọc cổ phiếu", icon="🏆", url_path="bo-loc"),
+        st.Page(lambda: trang_chi_tiet(du, tt, tt_mac_dinh), title="Chi tiết cổ phiếu", icon="🔎", url_path="chi-tiet"),
+        st.Page(lambda: trang_rui_ro(du, tt_mac_dinh, bang_chung(mtime)), title="Cảnh báo rủi ro", icon="⚠️",
+                url_path="rui-ro"),
+        st.Page(lambda: trang_trong_phien(du, tt, dv), title="Trong phiên", icon="⚡", url_path="trong-phien"),
+        st.Page(lambda: trang_kiem_chung(du, tt, bang_chung(mtime)), title="Kiểm chứng", icon="🔬", url_path="kiem-chung"),
+        st.Page(lambda: trang_chat_luong(du), title="Chất lượng dữ liệu", icon="📋", url_path="du-lieu"),
+        st.Page(trang_phuong_phap, title="Phương pháp", icon="📖", url_path="phuong-phap"),
+    ]
+    try:
+        dieu_huong = st.navigation(cac_trang, position="top")      # thanh điều hướng ngang (Streamlit mới)
+    except TypeError:
+        dieu_huong = st.navigation(cac_trang)                      # bản Streamlit cũ: điều hướng ở thanh bên
+    dieu_huong.run()
     st.caption("VN30 Smart Screener · Đồ án Gói phần mềm ứng dụng cho tài chính 1 · Dữ liệu: SSI FastConnect API · "
                "Công cụ học thuật, không phải khuyến nghị đầu tư.")
 
