@@ -1,0 +1,45 @@
+# Tự động ghi dữ liệu trong phiên (WebSocket SSI) trên máy chủ GitHub - không cần mở máy cá nhân.
+# Key SSI lấy từ GitHub Secrets (Settings > Secrets and variables > Actions), không nằm trong mã nguồn.
+name: Ghi du lieu trong phien
+
+on:
+  schedule:
+    - cron: "45 1 * * 1-5"    # 08:45 giờ VN, thứ Hai - thứ Sáu -> ghi phiên sáng đến 11:35
+    - cron: "45 5 * * 1-5"    # 12:45 giờ VN -> ghi phiên chiều đến 14:35
+  workflow_dispatch:           # bấm chạy tay (dùng để thử)
+    inputs:
+      den_gio:
+        description: "Dừng lúc HH:MM (giờ VN)"
+        default: "15:00"
+
+jobs:
+  ghi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài thư viện cần cho bộ ghi
+        run: pip install requests python-dotenv pandas "ssi-sdk>=3.3"
+      - name: Chuẩn bị danh sách VN30
+        run: mkdir -p data && cp data_sample/screener.db data/screener.db
+      - name: Ghi dữ liệu
+        env:
+          SSI_API_KEY: ${{ secrets.SSI_API_KEY }}
+          SSI_API_SECRET: ${{ secrets.SSI_API_SECRET }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then DEN="${{ inputs.den_gio }}";
+          elif [ "$(TZ=Asia/Ho_Chi_Minh date +%H)" -lt 12 ]; then DEN="11:35"; else DEN="14:35"; fi
+          echo "Ghi đến $DEN (giờ VN)"
+          python ghi_du_lieu_trong_phien.py --den "$DEN"
+      - name: Lưu dữ liệu đã ghi (tải về ở tab Actions)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intraday-${{ github.run_id }}
+          path: |
+            data/intraday.db
+            logs/
+          retention-days: 30

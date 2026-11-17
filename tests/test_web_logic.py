@@ -1,0 +1,106 @@
+"""Kiểm thử phần tính toán phía sau web: trong phiên, kiểm định H1, đăng nhập, dự báo rủi ro.
+Dữ liệu ở đây là MÔ PHỎNG, dựng tay để biết trước đáp án."""
+from datetime import date, datetime, timedelta
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.app import auth
+from src.finance import realtime as rt
+
+
+def quotes_mo_phong(du_bao_duoc: bool, so_ma=20, ngay=date(2026, 11, 17), seed=0):
+    """Mỗi giây một bản ghi sổ lệnh cho mỗi mã. Nếu du_bao_duoc=True: OBI tại phút m quyết định
+    hướng giá giữa 5 phút sau."""
+    rng = np.random.default_rng(seed)
+    dong = []
+    for j in range(so_ma):
+        gia = 20000.0
+        for khoi_dau, khoi_cuoi in [(datetime.combine(ngay, rt.time(9, 15)), datetime.combine(ngay, rt.time(11, 30))),
+                                    (datetime.combine(ngay, rt.time(13, 0)), datetime.combine(ngay, rt.time(14, 30)))]:
+            t = khoi_dau
+            obi = rng.uniform(-1, 1)
+            while t <= khoi_cuoi:
+                if t.second == 0 and t.minute % 5 == 0:
+                    obi = rng.uniform(-1, 1)          # OBI mới mỗi 5 phút
+                if du_bao_duoc:
+                    gia *= 1 + 0.00002 * obi           # giá trôi theo hướng OBI
+                else:
+                    gia *= 1 + rng.normal(0, 0.00002)
+                bv = 1000 * (1 + obi)
+                av = 1000 * (1 - obi)
+                dong.append({"symbol": f"M{j:02d}", "trading_time": t.strftime("%Y-%m-%dT%H:%M:%S.000+07:00"),
+                             "bid1": round(gia - 25, 2), "bid2": gia - 75, "bid3": gia - 125,
+                             "ask1": round(gia + 25, 2), "ask2": gia + 75, "ask3": gia + 125,
+                             "bidv1": bv, "bidv2": bv, "bidv3": bv, "askv1": av, "askv2": av, "askv3": av})
+                t += timedelta(seconds=10)
+    q = pd.DataFrame(dong)
+    q["ts"] = pd.to_datetime(q["trading_time"].str[:23])
+    return rt.them_chi_so_so_lenh(q)
+
+
+def test_obi_cong_thuc():
+    q = pd.DataFrame([{"bid1": 100, "ask1": 101, "bidv1": 300, "bidv2": 0, "bidv3": 0,
+                       "askv1": 100, "askv2": 0, "askv3": 0}])
+    r = rt.them_chi_so_so_lenh(q).iloc[0]
+    assert r["obi"] == pytest.approx(0.5)
+    assert r["mid"] == pytest.approx(100.5)
+    assert r["spread_bps"] == pytest.approx(1 / 100.5 * 1e4)
+
+
+def test_moc_lay_mau_dung_ke_hoach():
+    moc = rt.moc_lay_mau(date(2026, 11, 17))
+    assert moc[0].strftime("%H:%M") == "09:20" and moc[-1].strftime("%H:%M") == "14:25"
+    assert all(not (m.time() > rt.time(11, 25) and m.time() < rt.time(13, 5)) for m in moc)
+    assert len(moc) == 26 + 17
+
+
+def test_ty_le_thoi_gian():
+    d = date(2026, 11, 17)
+    assert rt.ty_le_thoi_gian_da_qua(datetime.combine(d, rt.time(8, 30))) == 0
+    assert rt.ty_le_thoi_gian_da_qua(datetime.combine(d, rt.time(12, 0))) == pytest.approx(150 / 255)
+    assert rt.ty_le_thoi_gian_da_qua(datetime.combine(d, rt.time(15, 0))) == 1
+
+
+def test_anh_chup_khong_dung_du_lieu_cu_hon_60s():
+    q = quotes_mo_phong(False, so_ma=1)
+    q = q[q["ts"] < pd.Timestamp("2026-11-17 10:00:00")]        # ngừng nhận dữ liệu lúc 10:00
+    chup = rt.anh_chup(q, [datetime(2026, 11, 17, 10, 0, 30), datetime(2026, 11, 17, 10, 5)])
+    assert chup["mid"].notna().tolist() == [True, False]
+
+
+def test_h1_phat_hien_khi_co_quan_he_va_khong_khi_khong_co():
+    co = rt.kiem_dinh_h1(quotes_mo_phong(True))
+    assert co["ic_tb"] > 0.5 and co["t_stat"] > 2 and co["dat"]
+    khong = rt.kiem_dinh_h1(quotes_mo_phong(False))
+    assert abs(khong["ic_tb"]) < 0.15 and not khong["dat"]
+
+
+def test_dang_ky_dang_nhap_va_bam_mat_khau():
+    conn = auth.ket_noi_users(":memory:")
+    ok, _ = auth.dang_ky(conn, "thay_giao", "matkhau123")
+    assert ok
+    assert auth.dang_nhap(conn, "thay_giao", "matkhau123")
+    assert not auth.dang_nhap(conn, "thay_giao", "sai")
+    assert not auth.dang_nhap(conn, "khong_ton_tai", "x")
+    luu = conn.execute("SELECT password_hash FROM users").fetchone()[0]
+    assert "matkhau123" not in luu and len(luu) == 64
+    assert not auth.dang_ky(conn, "THAY_GIAO", "abcdef")[0]      # trùng tên (không phân biệt hoa thường)
+    assert not auth.dang_ky(conn, "a b", "abcdef")[0]            # tên không hợp lệ
+    assert not auth.dang_ky(conn, "hoc_vien", "123")[0]          # mật khẩu quá ngắn
+
+
+def test_hai_tai_khoan_cung_mat_khau_khac_hash():
+    conn = auth.ket_noi_users(":memory:")
+    auth.dang_ky(conn, "user_a", "giongnhau")
+    auth.dang_ky(conn, "user_b", "giongnhau")
+    h = [r[0] for r in conn.execute("SELECT password_hash FROM users")]
+    assert h[0] != h[1]                                           # nhờ salt ngẫu nhiên
+
+
+def test_luu_cai_dat():
+    conn = auth.ket_noi_users(":memory:")
+    auth.dang_ky(conn, "user_a", "abcdef")
+    auth.luu_cai_dat(conn, "user_a", {"theo_doi": ["FPT", "HPG"], "bo_trong_so": "Phòng thủ"})
+    assert auth.doc_cai_dat(conn, "user_a")["theo_doi"] == ["FPT", "HPG"]

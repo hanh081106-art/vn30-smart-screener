@@ -2,9 +2,11 @@
 
 Cách chạy (trước hoặc trong phiên, ví dụ 8h50):
     python ghi_du_lieu_trong_phien.py
-Chương trình tự dừng lúc 15:00 (giờ VN). Muốn dừng sớm: bấm Ctrl+C.
+Chương trình tự dừng lúc 15:00 (giờ VN), hoặc giờ chỉ định:  python ghi_du_lieu_trong_phien.py --den 11:35
+Muốn dừng sớm: bấm Ctrl+C. (Trên GitHub Actions, workflow tự chạy file này - xem .github/workflows.)
 Dữ liệu lưu ở data/intraday.db (không đưa lên GitHub vì dung lượng lớn).
 """
+import argparse
 import logging
 import os
 import sys
@@ -18,10 +20,11 @@ from src.data import storage
 from src.data.cleaning import VN_TZ
 from src.data.intraday import BoGhi, ket_noi_intraday
 
-GIO_DUNG = (15, 0)
-
-
 def main():
+    p = argparse.ArgumentParser(description="Ghi dữ liệu trong phiên qua WebSocket SSI")
+    p.add_argument("--den", default="15:00", help="Giờ dừng HH:MM (giờ VN), mặc định 15:00")
+    gio, phut = (int(x) for x in p.parse_args().den.split(":"))
+    GIO_DUNG = (gio, phut)
     config.cai_dat_log("trong_phien.log")
     log = logging.getLogger("trong_phien")
     load_dotenv()
@@ -59,13 +62,13 @@ def main():
                 log.info("Đang ghi %d mã: %s", len(cac_ma), ", ".join(cac_ma))
                 bo_ghi.su_kien("subscribe", ",".join(cac_ma))
                 while True:
-                    time.sleep(30)
+                    time.sleep(15)
                     bay_gio = datetime.now(VN_TZ)
                     log.info("Đã lưu: %s | bỏ qua: %s | thông điệp cuối: %s",
                              {k: v for k, v in bo_ghi.dem.items() if k != "bo_qua"},
                              bo_ghi.ly_do_bo_qua or 0, bo_ghi.lan_cuoi_nhan)
                     if (bay_gio.hour, bay_gio.minute) >= GIO_DUNG:
-                        log.info("Đã đến 15:00, kết thúc phiên ghi.")
+                        log.info("Đã đến %02d:%02d, kết thúc phiên ghi.", *GIO_DUNG)
                         break
     except KeyboardInterrupt:
         log.info("Người dùng dừng chương trình (Ctrl+C).")

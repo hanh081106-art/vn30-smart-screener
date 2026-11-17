@@ -224,3 +224,4 @@ __marimo__/
 # Du lieu va nhat ky sinh ra khi chay
 data/*.db
 logs/
+du_lieu_tai_ve/

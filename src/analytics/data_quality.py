@@ -23,7 +23,8 @@ def bao_cao_chat_luong(stock: pd.DataFrame, lich: list) -> pd.DataFrame:
                                                    (g["foreign_room_total"] == 0)).sum()),
             "High < Low": int((g["high"] < g["low"]).sum()),
             "Phiên giá đã điều chỉnh (lệch GT > 1%)": int((lech > 0.01).sum()),
-            "Ghi chú": ("Niêm yết/giao dịch sau đầu kỳ" if dau > lich[0] else "")
-                       + (f"; thiếu {len(thieu)} phiên: {thieu[0]} → {thieu[-1]}" if thieu else ""),
+            "Ghi chú": "; ".join(x for x in [
+                "Niêm yết/giao dịch sau đầu kỳ" if dau > lich[0] else "",
+                f"Thiếu {len(thieu)} phiên: {thieu[0]} → {thieu[-1]}" if thieu else ""] if x),
         })
     return pd.DataFrame(dong)

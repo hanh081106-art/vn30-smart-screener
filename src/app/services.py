@@ -1,0 +1,144 @@
+"""Dịch vụ chạy ngầm khi web mở (luồng riêng, không làm treo giao diện):
+
+1. Cập nhật dữ liệu ngày: tải bổ sung các phiên còn thiếu (một lần khi khởi động, sau đó
+   kiểm tra lại mỗi 30 phút; sau 15:05 tự lấy phiên vừa đóng cửa).
+2. Luồng WebSocket: trong giờ giao dịch (08:55-15:00, thứ Hai-thứ Sáu) tự kết nối, nhận và
+   LƯU sổ lệnh / lệnh khớp / room ngoại của rổ VN30; ngoài giờ tự ngắt; SDK tự kết nối lại khi rớt mạng.
+Trạng thái của từng dịch vụ được ghi vào dict để giao diện hiển thị (đang chạy / lỗi gì / lúc nào).
+"""
+import logging
+import threading
+import time
+from datetime import datetime
+from datetime import time as dtime
+
+from src import config
+from src.data import collector, storage
+from src.data.cleaning import VN_TZ
+from src.data.intraday import BoGhi, ket_noi_intraday
+from src.ssi_api.client import SSIAPIError, SSIClient
+
+log = logging.getLogger("services")
+GIO_MO_STREAM, GIO_DONG_STREAM = dtime(8, 55), dtime(15, 0)
+
+
+def gio_vn() -> datetime:
+    return datetime.now(VN_TZ).replace(tzinfo=None)
+
+
+def trong_gio_giao_dich(t: datetime = None) -> bool:
+    t = t or gio_vn()
+    return t.weekday() < 5 and GIO_MO_STREAM <= t.time() < GIO_DONG_STREAM
+
+
+class DichVuNen:
+    def __init__(self, api_key: str, api_secret: str, client_id: str = ""):
+        self.api_key, self.api_secret, self.client_id = api_key, api_secret, client_id
+        self.cap_nhat = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "phien_moi_nhat": None}
+        self.stream = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "so_lan_ket_noi_lai": 0}
+        self.bo_ghi = None
+        self.so_lan_cap_nhat_xong = 0          # giao diện dùng để biết khi nào cần tải lại dữ liệu
+        self._dung = threading.Event()
+        self._luong = []
+
+    # ---------- khởi động ----------
+    def bat_dau(self):
+        for ham in (self._vong_cap_nhat, self._vong_stream):
+            t = threading.Thread(target=ham, daemon=True)
+            t.start()
+            self._luong.append(t)
+
+    def dung(self):
+        self._dung.set()
+
+    # ---------- 1. cập nhật dữ liệu ngày ----------
+    def chay_cap_nhat_mot_lan(self):
+        self.cap_nhat.update(trang_thai="đang cập nhật", thong_bao="Đang tải các phiên còn thiếu từ SSI…",
+                             luc=gio_vn())
+        conn = storage.ket_noi()
+        try:
+            client = SSIClient(self.api_key, self.api_secret)
+            kq = collector.cap_nhat_tang_dan(client, conn)
+            self.cap_nhat.update(trang_thai="xong", luc=gio_vn(), phien_moi_nhat=kq["phien_moi_nhat"],
+                                 thong_bao=f"Đã cập nhật đến phiên {kq['phien_moi_nhat']} "
+                                           f"({client.so_lan_goi} yêu cầu tới SSI)")
+            self.so_lan_cap_nhat_xong += 1
+        except (SSIAPIError, ValueError, OSError) as e:
+            log.error("Cập nhật dữ liệu ngày lỗi: %s", e)
+            if isinstance(e, OSError):
+                tb = "Không kết nối được tới máy chủ SSI (kiểm tra mạng Internet). Chi tiết: " + str(e)[:150]
+            elif "401" in str(e) or "token" in str(e).lower():
+                tb = "Key SSI không hợp lệ hoặc đã hết hạn. Chi tiết: " + str(e)[:150]
+            else:
+                tb = str(e)[:300]
+            self.cap_nhat.update(trang_thai="lỗi", luc=gio_vn(), thong_bao=tb)
+            storage.ghi_nhat_ky(conn, "web_cap_nhat", 0, "LOI", str(e))
+        finally:
+            conn.close()
+
+    def _vong_cap_nhat(self):
+        lan_cuoi_ngay = None
+        while not self._dung.is_set():
+            bay_gio = gio_vn()
+            # chạy khi mới mở web, và mỗi ngày làm việc sau 15:05 để lấy phiên vừa đóng cửa
+            can = lan_cuoi_ngay is None or (bay_gio.weekday() < 5 and bay_gio.time() >= dtime(15, 5)
+                                            and lan_cuoi_ngay < bay_gio.replace(hour=15, minute=5))
+            if can:
+                self.chay_cap_nhat_mot_lan()
+                lan_cuoi_ngay = gio_vn()
+            self._dung.wait(1800)
+
+    # ---------- 2. WebSocket ----------
+    def _vong_stream(self):
+        while not self._dung.is_set():
+            if not trong_gio_giao_dich():
+                self.stream.update(trang_thai="ngoài giờ giao dịch",
+                                   thong_bao="Tự kết nối lúc 08:55 các ngày thứ Hai - thứ Sáu")
+                self._dung.wait(60)
+                continue
+            try:
+                self._chay_mot_phien_stream()
+            except Exception as e:             # lỗi bất kỳ: ghi lại, chờ 30 giây rồi thử lại
+                log.exception("WebSocket lỗi: %s", e)
+                tb = ("Chưa cài thư viện ssi-sdk (chạy lại CHAY_WEB.bat)" if isinstance(e, ImportError)
+                      else repr(e)[:300])
+                self.stream.update(trang_thai="lỗi", luc=gio_vn(), thong_bao=tb + " - tự thử lại sau 30 giây")
+                if self.bo_ghi:
+                    self.bo_ghi.su_kien("error", repr(e))
+                self._dung.wait(30)
+
+    def _chay_mot_phien_stream(self):
+        from ssi_sdk import Auth, Config, Stream      # chỉ cần khi có kết nối trực tiếp
+
+        cac_ma = storage.doc_danh_sach_ma(storage.ket_noi())
+        if not cac_ma:
+            raise RuntimeError("Chưa có danh sách VN30 trong cơ sở dữ liệu")
+        conn = ket_noi_intraday()
+        self.bo_ghi = BoGhi(conn)
+        self.bo_ghi.bat_dau()
+
+        def khi_doi_ket_noi(ev):
+            trang_thai = str(getattr(ev, "state", ev))
+            if trang_thai == "reconnected":
+                self.stream["so_lan_ket_noi_lai"] += 1
+            self.stream.update(trang_thai=trang_thai, luc=gio_vn(), thong_bao=str(ev)[:200])
+            self.bo_ghi.su_kien(trang_thai, str(ev))
+
+        cfg = Config(client_id=self.client_id, api_key=self.api_key, api_secret=self.api_secret)
+        try:
+            with Auth(cfg) as auth:
+                auth.authenticate()
+                with Stream(auth) as stream:
+                    s = stream.streaming
+                    s.on_data = self.bo_ghi.nhan
+                    s.on_connection = khi_doi_ket_noi
+                    s.connect()
+                    s.subscribe_symbol(cac_ma)
+                    self.bo_ghi.su_kien("subscribe", ",".join(cac_ma))
+                    while trong_gio_giao_dich() and not self._dung.is_set():
+                        time.sleep(2)
+        finally:
+            self.bo_ghi.su_kien("stop", str(self.bo_ghi.dem))
+            self.bo_ghi.dung()
+            conn.close()
+            self.stream.update(trang_thai="đã ngắt", luc=gio_vn(), thong_bao="Kết thúc phiên ghi")

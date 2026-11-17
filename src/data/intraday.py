@@ -52,7 +52,7 @@ def ket_noi_intraday(duong_dan=None) -> sqlite3.Connection:
     duong_dan = duong_dan or DB_INTRADAY
     if str(duong_dan) != ":memory:":
         config.THU_MUC_DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(duong_dan), check_same_thread=False)
+    conn = sqlite3.connect(str(duong_dan), check_same_thread=False, timeout=30)
     conn.executescript(SCHEMA)
     return conn
 

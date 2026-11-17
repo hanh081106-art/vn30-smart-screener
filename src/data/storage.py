@@ -63,7 +63,7 @@ def ket_noi(duong_dan=None) -> sqlite3.Connection:
     duong_dan = Path(duong_dan or config.DB_PATH)
     if str(duong_dan) != ":memory:":
         duong_dan.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(duong_dan))
+    conn = sqlite3.connect(str(duong_dan), check_same_thread=False, timeout=30)
     conn.executescript(SCHEMA)
     return conn
 

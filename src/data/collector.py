@@ -143,3 +143,20 @@ def thu_thap_thi_truong(client, conn, tu: date, den: date,
              board, so_dong, so_ngay_nghi)
     storage.ghi_nhat_ky(conn, f"thi_truong_{board}", so_dong, "OK", f"{tu}..{den}")
     return so_dong
+
+
+def cap_nhat_tang_dan(client, conn) -> dict:
+    """Cập nhật các phiên còn thiếu (dùng cho script hằng ngày VÀ cho web khi mở).
+    Lấy lại SO_NGAY_LAY_LAI ngày gần nhất để bổ sung dữ liệu đến muộn; dòng trùng được thay thế."""
+    moi_nhat = storage.ngay_moi_nhat_gia(conn)
+    den = hom_nay_vn()
+    if moi_nhat is None:
+        tu = doc_ngay(config.NGAY_BAT_DAU_LICH_SU)
+    else:
+        tu = doc_ngay(moi_nhat) - timedelta(days=config.SO_NGAY_LAY_LAI)
+    log.info("Cập nhật tăng dần %s -> %s", tu, den)
+    thu_thap_chi_so(client, conn, tu, den)
+    cac_ma = lay_danh_sach_ma(client, conn)
+    thu_thap_gia(client, conn, cac_ma, tu, den)
+    thu_thap_thi_truong(client, conn, tu, den, lay_lai_tu=tu)
+    return {"tu": str(tu), "den": str(den), "phien_moi_nhat": storage.ngay_moi_nhat_gia(conn)}

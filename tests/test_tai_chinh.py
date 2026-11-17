@@ -140,3 +140,33 @@ def test_phi_giao_dich_theo_ty_le_thay_doi():
                           phi_mua=0.0015, phi_ban=0.0025)
     assert kq["phi"].iloc[0] == pytest.approx(0.0015)    # kỳ đầu: chỉ mua
     assert (kq["phi"].iloc[1:] == 0).all()               # top không đổi -> không phát sinh phí
+
+
+# ---------- Kiểm định H2 / H3 ----------
+from src.analytics import kiem_dinh as kd
+
+
+def test_ewma_khong_nhin_truoc():
+    rng = np.random.default_rng(1)
+    ret = pd.DataFrame(rng.normal(0, 0.02, (60, 3)))
+    goc = kd.ewma_vol(ret).iloc[40]
+    sua = ret.copy()
+    sua.iloc[41:] *= 10
+    pd.testing.assert_series_equal(goc, kd.ewma_vol(sua).iloc[40])
+
+
+def test_h3_chi_dung_ic_cua_ky_da_ket_thuc():
+    """Trọng số tại ngày t chỉ được dùng các kỳ có ngày ra <= t."""
+    lich = [f"d{i:03d}" for i in range(200)]
+    ma = [f"M{j}" for j in range(12)]
+    z = {k: pd.DataFrame(1.0, index=lich, columns=ma) for k in
+         ["dong_luong", "thanh_khoan", "khoi_ngoai", "cung_cau", "rui_ro"]}
+    tin_hieu = lich[0:190:5]
+    ic_ky = pd.DataFrame({"ngay_tin_hieu": tin_hieu,
+                          **{k: 0.1 for k in z}})
+    _, ts = kd.diem_thich_ung(z, ic_ky, lich, H=5)
+    vi_tri = {d: i for i, d in enumerate(lich)}
+    for _, r in ts.iterrows():
+        t = vi_tri[r["ngay_tin_hieu"]]
+        so_ky_da_xong = sum(1 for s in tin_hieu if vi_tri[s] + 6 <= t)
+        assert r["so_ky_qua_khu"] == min(26, so_ky_da_xong)
