@@ -83,6 +83,37 @@ def lay_danh_sach_ma(client, conn, index_code: str = config.CHI_SO_MAC_DINH) -> 
     raise SSIAPIError(f"Không lấy được danh sách mã thành phần của {index_code} từ API.")
 
 
+def lay_cac_nhom_chi_so(client, conn, ma_hop_le: list = None) -> dict:
+    """Thành phần các nhóm chỉ số trong config.NHOM_CHI_SO (trừ VN30 đã lấy riêng), dùng làm bộ lọc trên web.
+    Nhóm nào lỗi hoặc số mã ngoài khoảng hợp lệ thì bỏ qua (dùng bản đã lưu nếu có) và ghi log; không dừng chương trình.
+    Kiểm tra thêm: ≥ 90% số mã phải thuộc danh sách HOSE + HNX đã tải (tránh nhận nhầm danh sách khác)."""
+    ket_qua = {}
+    hop_le = set(ma_hop_le or [])
+    for ma_nhom, (_, it_nhat, nhieu_nhat) in config.NHOM_CHI_SO.items():
+        if ma_nhom == config.CHI_SO_MAC_DINH:
+            continue
+        try:
+            cac_dong = client.get("/data/securitiesByBoard", {"index": ma_nhom})
+        except SSIBlockedError:
+            raise
+        except SSIAPIError as e:
+            log.warning("Nhóm %s: securitiesByBoard lỗi: %s", ma_nhom, e)
+            cac_dong = []
+        cac_ma = sorted({(d.get("symbol") or "").strip().upper() for d in cac_dong} - {"", ma_nhom})
+        ty_le_khop = len(set(cac_ma) & hop_le) / len(cac_ma) if cac_ma and hop_le else 1.0
+        if it_nhat <= len(cac_ma) <= nhieu_nhat and ty_le_khop >= 0.9:
+            storage.luu_danh_sach_ma(conn, ma_nhom, cac_ma, {(d.get("symbol") or "").upper(): d for d in cac_dong})
+            log.info("Nhóm %s: %d mã", ma_nhom, len(cac_ma))
+            ket_qua[ma_nhom] = cac_ma
+        else:
+            log.warning("Nhóm %s: nhận %d mã (khớp danh sách 2 sàn %.0f%%) -> không hợp lệ, bỏ qua",
+                        ma_nhom, len(cac_ma), ty_le_khop * 100)
+            da_luu = storage.doc_danh_sach_ma(conn, ma_nhom)
+            if da_luu:
+                ket_qua[ma_nhom] = da_luu
+    return ket_qua
+
+
 def thu_thap_chi_so(client, conn, tu: date, den: date,
                     index_code: str = config.CHI_SO_MAC_DINH) -> int:
     """Lịch sử của chính chỉ số (VN30) - dùng làm mốc so sánh (benchmark) trong backtest."""
@@ -235,6 +266,7 @@ def cap_nhat_tang_dan(client, conn, tien_do=None) -> dict:
     except SSIAPIError as e:                      # không lấy được danh sách 2 sàn: dùng danh sách đã lưu
         log.warning("Không làm mới được danh sách HOSE + HNX: %s", e)
         cac_ma = storage.doc_danh_sach_ma(conn, config.MA_TOAN_BO) or vn30
+    lay_cac_nhom_chi_so(client, conn, cac_ma)
     thu_thap_gia(client, conn, cac_ma, tu, den, tu_ma_moi=doc_ngay(config.NGAY_BAT_DAU_LICH_SU), tien_do=tien_do)
     for san in config.SAN_PHAN_TICH:
         thu_thap_thi_truong(client, conn, tu, den, board=san, lay_lai_tu=tu)

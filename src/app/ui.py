@@ -123,7 +123,8 @@ def bang_gia_html(df: pd.DataFrame) -> str:
         ref, tran, san = r.get("ref"), r.get("ceil"), r.get("floor")
         m = lambda g: lop_mau(g, ref, tran, san)
         o = []
-        o.append(f'<td class="ma {m(r.get("price"))}">{html.escape(str(r["symbol"]))}</td>')
+        dau_sao = '<sup title="Không có sổ lệnh 3 bước giá cho mã này">*</sup>' if r.get("khong_so_lenh") is True else ""
+        o.append(f'<td class="ma {m(r.get("price"))}">{html.escape(str(r["symbol"]))}{dau_sao}</td>')
         o.append(f'<td class="tc nen-tc">{so(ref)}</td><td class="tran nen-tc">{so(tran)}</td>'
                  f'<td class="san nen-tc">{so(san)}</td>')
         for i in (3, 2, 1):

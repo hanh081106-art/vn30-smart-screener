@@ -79,6 +79,23 @@ def main():
         print(f"      Trùng nhóm 20% rủi ro nhất: {h4['trung_nhom']:.1f}/{h4['co_nhom']:.0f} mã (ngẫu nhiên ≈ {h4['ngau_nhien_nhom']:.1f})")
         h4["chi_tiet_a"].to_csv(THU_MUC / "h4a_backtest.csv", index=False, encoding="utf-8-sig")
         h4["chi_tiet_b"].to_csv(THU_MUC / "h4b_rui_ro.csv", index=False, encoding="utf-8-sig")
+
+        # ---------- Toàn thị trường (tổng hợp, mô tả - đúng điểm số trang Bộ lọc/Rủi ro hiển thị) ----------
+        print("\n=========== TOÀN THỊ TRƯỜNG (TỔNG HỢP, MÔ TẢ) ===========")
+        du_tb = doc_du_lieu(conn, config.MA_TOAN_BO)
+        so_tb = du_tb["stock"]["symbol"].nunique()
+        tt_tb = tinh_toan(du_tb, config.BO_TRONG_SO["Cân bằng"])
+        tb = bang_chung_h4(tt_tb["nt"], tt_tb["kq"]["diem"], tt_tb["bang"]["close"], du_tb["lich"], so_tb)
+        if tb.get("du_du_lieu"):
+            a, ac = tb["a"], tb["a_cuoi"]
+            print(f" {so_tb} mã; bình quân {tb['so_ma_tb_moi_ky']:.0f} mã đủ điều kiện mỗi kỳ")
+            print(f" Điểm 5 nhân tố: IC = {a['ic_tb']:+.3f}  t = {a['t_stat']:+.2f}  (1/3 cuối: {ac['ic_tb']:+.3f}, t = {ac['t_stat']:+.2f})")
+            print(f"      Nhóm 20% điểm cao − 20% thấp: {tb['chenh_nhom_tb'] * 100:+.2f}%/kỳ (t = {tb['chenh_nhom_t']:+.2f})")
+            b1, b2 = tb["b_dau"], tb["b_sau"]
+            print(f" Rủi ro: IC 2/3 đầu = {b1['ic_tb']:+.3f} (t = {b1['t_stat']:+.1f}); 1/3 cuối = {b2['ic_tb']:+.3f} (t = {b2['t_stat']:+.1f})")
+            print(f"      Trùng nhóm 20% rủi ro nhất: {tb['trung_nhom']:.1f}/{tb['co_nhom']:.0f} mã (ngẫu nhiên ≈ {tb['ngau_nhien_nhom']:.1f})")
+            tb["chi_tiet_a"].to_csv(THU_MUC / "toan_thi_truong_backtest.csv", index=False, encoding="utf-8-sig")
+            tb["chi_tiet_b"].to_csv(THU_MUC / "toan_thi_truong_rui_ro.csv", index=False, encoding="utf-8-sig")
     conn.close()
 
 

@@ -25,6 +25,12 @@ def danh_muc_ma(universe: pd.DataFrame) -> pd.DataFrame:
     dm["board"] = dm["board"].fillna("HOSE")
     dm["icb_name"] = dm["icb_name"].fillna("Chưa phân ngành")
     dm["la_vn30"] = dm["symbol"].isin(vn30)
+    for ma_nhom in config.NHOM_CHI_SO:            # cột nhom_VN30, nhom_VN100... (False nếu chưa tải được nhóm đó)
+        dm[f"nhom_{ma_nhom}"] = dm["symbol"].isin(set(universe.loc[universe["index_code"] == ma_nhom, "symbol"]))
+    # VN100 theo định nghĩa của HOSE = VN30 + VNMidcap. SSI không trả thành phần VN100 qua securitiesByBoard
+    # (đã thử 17/11/2026: 0 mã) -> ghép từ hai rổ thành phần chính thức, chỉ khi cả hai đều có.
+    if "VN100" in config.NHOM_CHI_SO and not dm["nhom_VN100"].any() and dm["nhom_VN30"].any() and dm.get("nhom_VNMID", pd.Series(False)).any():
+        dm["nhom_VN100"] = dm["nhom_VN30"] | dm["nhom_VNMID"]
     return dm.sort_values("symbol").reset_index(drop=True)
 
 
@@ -43,6 +49,10 @@ def doc_du_lieu(conn, pham_vi: str = config.MA_TOAN_BO) -> dict:
     market = market_all[market_all["board"] == config.SAN_MAC_DINH].reset_index(drop=True)
     market_hnx = market_all[market_all["board"] == "HNX"].reset_index(drop=True)
     lich = sorted(market["trading_date"].unique())
+    if not dm.empty and not stock.empty:          # ADTV20 tại phiên mới nhất (tỷ đồng) - dùng cho bộ lọc thanh khoản
+        gan_day = stock[stock["trading_date"].isin(lich[-20:])]
+        adtv = gan_day.groupby("symbol")["match_value"].sum() / max(len(lich[-20:]), 1) / 1e9
+        dm = dm.assign(adtv_ty=dm["symbol"].map(adtv).fillna(0.0))
     return {"stock": stock, "market": market, "market_hnx": market_hnx, "index": index,
             "universe": universe, "danh_muc": dm.reset_index(drop=True), "lich": lich, "pham_vi": pham_vi}
 

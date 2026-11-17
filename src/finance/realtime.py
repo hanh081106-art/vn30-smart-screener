@@ -227,8 +227,23 @@ def doc_nen_phut(conn, ngay: str, symbol: str = None) -> pd.DataFrame:
 
 
 def doc_so_lenh_moi_nhat(conn, ngay: str) -> pd.DataFrame:
+    """Sổ lệnh mới nhất mỗi mã trong ngày. Nguồn chính: quote_latest. Mã không có trong quote_latest (dữ liệu ghi
+    bằng phiên bản cũ) hoặc có bản ghi cuối đã bị xóa hết giá (sau khi sở hủy lệnh còn lại) -> dùng trạng thái
+    CÒN GIÁ cuối cùng trong quote_minute của chính ngày đó. Không tạo giá mới, chỉ chọn bản ghi thật đã nhận."""
     q = pd.read_sql_query("SELECT * FROM quote_latest WHERE trading_time >= ? AND trading_time < ?",
                           conn, params=[ngay, ngay + "T99"])
+    p = pd.read_sql_query("""
+        SELECT t.* FROM quote_minute t
+        JOIN (SELECT symbol, MAX(minute) AS mm FROM quote_minute
+              WHERE minute >= ? AND minute < ? AND (bid1 > 0 OR ask1 > 0) GROUP BY symbol) m
+          ON t.symbol = m.symbol AND t.minute = m.mm""", conn, params=[ngay, ngay + "T99"])
+    if not q.empty:
+        con_gia = (q["bid1"].fillna(0) > 0) | (q["ask1"].fillna(0) > 0)
+        thay = set(q.loc[~con_gia, "symbol"]) & set(p["symbol"])
+        q = q[~q["symbol"].isin(thay)]
+        p = p[~p["symbol"].isin(set(q["symbol"]))]
+    p = p.drop(columns=["minute"], errors="ignore")
+    q = pd.concat([x for x in (q, p) if not x.empty], ignore_index=True) if not (q.empty and p.empty) else q
     if q.empty:
         return q
     q["ts"] = pd.to_datetime(q["trading_time"].str[:23])
@@ -255,7 +270,7 @@ def nen_cuoi_moi_ma(nen: pd.DataFrame) -> pd.DataFrame:
 
 def bang_gia(quotes: pd.DataFrame, nen: pd.DataFrame, rooms: pd.DataFrame, tham_chieu: pd.Series,
              tran_san: pd.DataFrame, adtv20: pd.Series, bay_gio: datetime, cac_ma: list,
-             san_cua_ma: dict = None) -> pd.DataFrame:
+             san_cua_ma: dict = None, cuoi_ngay: pd.DataFrame = None) -> pd.DataFrame:
     """Một dòng mỗi mã: 3 bước giá mua/bán, khớp gần nhất, cao/thấp, tổng KL, khối ngoại, OBI, nhịp thanh khoản."""
     san_cua_ma = san_cua_ma or {}
     dong = {ma: {"symbol": ma, "board": san_cua_ma.get(ma, "HOSE")} for ma in cac_ma}
@@ -291,6 +306,45 @@ def bang_gia(quotes: pd.DataFrame, nen: pd.DataFrame, rooms: pd.DataFrame, tham_
             if ma in dong:
                 dong[ma].update(f_buy=r["buy_quantity"], f_sell=r["sell_quantity"],
                                 room=r["current_room"] / r["total_room"] if r["total_room"] else np.nan)
+    for d in dong.values():
+        d["nguon"] = "trong_phien" if pd.notna(d.get("price", np.nan)) else ""
+    # Mã không có dữ liệu trong phiên: điền số liệu CUỐI NGÀY chính thức từ SSI (REST) của cùng ngày, nếu đã có.
+    # Không có sổ lệnh/OBI cho các dòng này (REST không cung cấp) -> để trống, không suy diễn.
+    if cuoi_ngay is not None and not cuoi_ngay.empty:
+        for ma, c in cuoi_ngay.iterrows():
+            if ma not in dong:
+                continue
+            if dong[ma]["nguon"] == "trong_phien":
+                # Có nến trong phiên nhưng thiếu khối ngoại/room (vd nến lấy lại từ REST): điền các ô CÒN TRỐNG từ số liệu
+                # cuối ngày chính thức của cùng ngày; không ghi đè ô đã có từ WebSocket.
+                tong = c.get("foreign_room_total")
+                bo_sung = {"f_buy": c.get("foreign_buy_volume"), "f_sell": c.get("foreign_sell_volume"),
+                           "room": (max(c.get("foreign_room_remain") or 0, 0) / tong)
+                           if tong and pd.notna(tong) and tong > 0 else np.nan}
+                for k, v in bo_sung.items():
+                    if pd.isna(dong[ma].get(k, np.nan)):
+                        dong[ma][k] = v
+                # Số liệu cuối ngày chỉ có sau khi phiên đóng cửa: tổng KL và giá trị khớp chính thức (gồm cả ATC)
+                if pd.notna(c.get("match_volume")) and c.get("match_volume"):
+                    dong[ma]["total_vol"] = c["match_volume"]
+                    dong[ma]["gt_khop_ty"] = (c.get("match_value") or 0) / 1e9
+                    a = adtv20.get(ma, np.nan)
+                    dong[ma]["nhip"] = dong[ma]["gt_khop_ty"] * 1e9 / a if pd.notna(a) and a > 0 else np.nan
+                continue
+            ref = dong[ma]["ref"]
+            tong = c.get("foreign_room_total")
+            dong[ma].update(
+                price=c["close"], total_vol=c.get("match_volume"), high=c.get("high"), low=c.get("low"),
+                chg=c["close"] - ref if pd.notna(ref) else np.nan,
+                chg_pct=(c["close"] / ref - 1) * 100 if pd.notna(ref) and ref else np.nan,
+                gt_khop_ty=(c.get("match_value") or 0) / 1e9,
+                f_buy=c.get("foreign_buy_volume"), f_sell=c.get("foreign_sell_volume"),
+                room=(max(c.get("foreign_room_remain") or 0, 0) / tong) if tong and pd.notna(tong) and tong > 0 else np.nan,
+                nguon="cuoi_ngay")
+            a = adtv20.get(ma, np.nan)
+            dong[ma]["nhip"] = dong[ma]["gt_khop_ty"] * 1e9 / a if pd.notna(a) and a > 0 else np.nan
+    for d in dong.values():                    # mã có giá nhưng không có sổ lệnh 3 bước giá -> đánh dấu *
+        d["khong_so_lenh"] = pd.notna(d.get("price", np.nan)) and pd.isna(d.get("b1", np.nan)) and pd.isna(d.get("a1", np.nan))
     return pd.DataFrame(list(dong.values()))
 
 

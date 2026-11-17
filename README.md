@@ -78,15 +78,22 @@ streamlit run app.py
 | `python ghi_du_lieu_trong_phien.py` | Ghi WebSocket toàn sàn trong phiên mà không cần mở web |
 | `python chay_backtest.py` | Backtest V1 (VN30), xuất CSV vào `ket_qua/` |
 | `python chay_kiem_dinh.py` | Kiểm định H2, H3 (VN30) và H4 (mã ngoài VN30) theo kế hoạch đăng ký trước |
+| `python bo_sung_nen_phut.py` | Lấy lại nến 1 phút của phiên mới nhất từ SSI cho các mã chưa có dữ liệu trong phiên (web tự làm sau 15:05) |
 | `python gop_du_lieu_trong_phien.py` | Gộp dữ liệu trong phiên tải từ GitHub Actions |
 | `python cap_nhat_du_lieu_mau.py` | Đóng gói dữ liệu hiện tại thành `data_sample/screener.db.gz` |
-| `python -m pytest -v` | Chạy 51 kiểm thử tự động |
+| `python -m pytest -v` | Chạy 55 kiểm thử tự động |
 
 ### Ghi dữ liệu trong phiên trên GitHub (tùy chọn)
 Workflow `.github/workflows/ghi_trong_phien.yml` chạy bộ ghi WebSocket trên máy chủ GitHub (key lấy từ **GitHub Secrets**),
 chỉ chạy khi bấm tay trong tab Actions. **Không cần cho việc chấm:** khi mở web trong giờ giao dịch (09:00–15:00, thứ Hai–thứ Sáu),
 web tự kết nối WebSocket và cập nhật bảng giá, biểu đồ theo thời gian thực. Ngoài giờ giao dịch, web hiển thị phiên gần nhất
 và ghi rõ thời điểm của dữ liệu.
+
+### Diễn biến trong phiên khi web không mở
+Khi mở web (có key SSI), web tự cập nhật dữ liệu ngày rồi **tự lấy lại nến 1 phút** của phiên mới nhất cho mọi mã chưa có
+(REST `/data/ohlc`, khoảng 5 phút, chạy nền, thanh trạng thái hiện tiến độ). Nhờ vậy biểu đồ giá theo phút của mọi mã luôn có,
+kể cả phiên web không mở. Sổ lệnh 3 bước giá thì **chỉ** có khi web mở trong giờ giao dịch (SSI không cung cấp sổ lệnh của phiên
+đã qua qua REST); mã thiếu sổ lệnh được đánh dấu `*` trên Bảng giá, không tự điền.
 
 ---
 

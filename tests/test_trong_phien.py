@@ -142,3 +142,66 @@ def test_room_va_so_lenh_moi_nhat_cho_moi_ma():
     assert conn.execute("SELECT bidv1 FROM quote_latest WHERE symbol='FPT'").fetchone()[0] == 88500
     assert conn.execute("SELECT minute FROM quote_minute WHERE symbol='FPT'").fetchone()[0] == "2026-11-17T10:43"
     assert conn.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] == 0          # không lưu chi tiết
+
+
+def test_so_lenh_du_phong_tu_du_lieu_phien_ban_cu():
+    """Dữ liệu ghi bằng phiên bản cũ (chỉ có quotes/trades): bảng giá vẫn có sổ lệnh cuối cùng của mã."""
+    import pandas as pd
+    from src.data.intraday import dung_bang_phut_tu_du_lieu_cu
+    from src.finance import realtime as rt
+    conn = ket_noi_intraday(":memory:")
+    bg = BoGhi(conn)                       # ghi chi tiết như phiên bản cũ
+    bg.nhan(Q_FPT)
+    bg._ghi_lo()
+    conn.execute("DELETE FROM quote_latest")
+    conn.execute("DELETE FROM quote_minute")
+    conn.commit()
+    dung_bang_phut_tu_du_lieu_cu(conn)
+    q = rt.doc_so_lenh_moi_nhat(conn, "2026-11-17")
+    assert list(q["symbol"]) == ["FPT"] and q["bid1"].iloc[0] == 49350
+
+
+def test_bang_gia_dien_so_lieu_cuoi_ngay_khi_khong_co_trong_phien():
+    import pandas as pd
+    from datetime import datetime
+    from src.finance import realtime as rt
+    rong = pd.DataFrame()
+    cuoi = pd.DataFrame({"close": [13600.0], "match_volume": [7e6], "match_value": [95e9], "high": [13700.0],
+                         "low": [13400.0], "foreign_buy_volume": [1000.0], "foreign_sell_volume": [500.0],
+                         "foreign_room_remain": [-5.0], "foreign_room_total": [100.0]}, index=pd.Index(["CII"], name="symbol"))
+    df = rt.bang_gia(rong, rong, rong, pd.Series({"CII": 13450.0, "ABC": 10000.0}), pd.DataFrame(columns=["ceil", "floor"]),
+                     pd.Series({"CII": 168e9}), datetime(2026, 11, 17, 15), ["CII", "ABC"], {"CII": "HOSE", "ABC": "HNX"},
+                     cuoi_ngay=cuoi).set_index("symbol")
+    assert df.loc["CII", "nguon"] == "cuoi_ngay" and df.loc["CII", "price"] == 13600
+    assert abs(df.loc["CII", "gt_khop_ty"] - 95) < 1e-9 and df.loc["CII", "room"] == 0     # room âm -> hết room
+    assert pd.isna(df.loc["CII"].get("b1", float("nan")))                                     # không tự điền sổ lệnh
+    assert df.loc["ABC", "nguon"] == "" and pd.isna(df.loc["ABC"].get("price", float("nan")))
+
+
+def test_nen_phut_rest_khong_doan_gio_va_quy_doi_don_vi():
+    from src.data.nen_phut_rest import phan_tich_nen
+    n = phan_tich_nen([{"tradingDate": "2026-11-17 09:15:00", "open": "13.50", "high": "13.55", "low": "13.45",
+                        "close": "13.50", "volume": "10000"}], 13600)
+    assert n["minute"].iloc[0] == "2026-11-17T09:15" and n["close"].iloc[0] == 13500
+    assert n["buy_volume"].isna().all()                                   # REST không có bên chủ động -> để trống
+    assert phan_tich_nen([{"tradingDate": "2026-11-17", "close": "13.6"}], 13600).empty   # chỉ có ngày -> không đoán giờ
+
+
+def test_bo_sung_nen_khong_ghi_de_websocket():
+    import pandas as pd
+    from src.data.nen_phut_rest import bo_sung_nen_phut, ma_can_bo_sung
+    conn = ket_noi_intraday(":memory:")
+    bg = BoGhi(conn)
+    bg.nhan(T_HPG)
+    bg._ghi_lo()
+    assert ma_can_bo_sung(conn, "2026-11-17", ["HPG", "CII"]) == ["HPG", "CII"]    # HPG bắt đầu ghi lúc 10:43 -> thiếu
+
+    class Client:
+        def ohlc(self, ma, tu, den, khung):
+            return [{"tradingDate": "2026-11-17 10:43:00", "close": "21.00", "volume": "1"},
+                    {"tradingDate": "2026-11-17 09:15:00", "close": "20.90", "volume": "5"}]
+    kq = bo_sung_nen_phut(Client(), conn, "2026-11-17", ["HPG"], {"HPG": 20950})
+    assert kq["so_ma"] == 1
+    gia = dict(conn.execute("SELECT minute, close FROM trade_minute WHERE symbol='HPG'").fetchall())
+    assert gia["2026-11-17T10:43"] == 20950          # phút đã có từ WebSocket giữ nguyên
+    assert gia["2026-11-17T09:15"] == 20900          # phút còn thiếu được bổ sung

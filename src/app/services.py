@@ -65,6 +65,7 @@ class DichVuNen:
                                  thong_bao=f"Đã cập nhật đến phiên {kq['phien_moi_nhat']} "
                                            f"({client.so_lan_goi} yêu cầu tới SSI)")
             self.so_lan_cap_nhat_xong += 1
+            self._bo_sung_nen_phut(client, conn, kq["phien_moi_nhat"])
         except (SSIAPIError, ValueError, OSError) as e:
             log.error("Cập nhật dữ liệu ngày lỗi: %s", e)
             if isinstance(e, OSError):
@@ -77,6 +78,33 @@ class DichVuNen:
             storage.ghi_nhat_ky(conn, "web_cap_nhat", 0, "LOI", str(e))
         finally:
             conn.close()
+
+    def _bo_sung_nen_phut(self, client, conn, ngay):
+        """Sau khi có dữ liệu ngày của phiên mới nhất: lấy nến 1 phút (REST) cho các mã mà bộ ghi WebSocket chưa ghi
+        được (web không mở trong phiên, hoặc mở muộn). Lỗi ở bước này không ảnh hưởng dữ liệu ngày."""
+        if not ngay:
+            return
+        try:
+            from src.data.intraday import ket_noi_intraday
+            from src.data.nen_phut_rest import bo_sung_nen_phut, ma_can_bo_sung
+            gia = dict(conn.execute("SELECT symbol, close FROM stock_daily WHERE trading_date = ? AND match_volume > 0",
+                                    [ngay]).fetchall())
+            conn_i = ket_noi_intraday()
+            try:
+                can = ma_can_bo_sung(conn_i, ngay, sorted(gia))
+                if not can:
+                    return
+                def tien_do(i, n):
+                    self.cap_nhat["thong_bao"] = f"Đang lấy nến 1 phút phiên {ngay} từ SSI: mã {i}/{n}"
+                kq = bo_sung_nen_phut(client, conn_i, ngay, can, gia, tien_do=tien_do)
+            finally:
+                conn_i.close()
+            self.cap_nhat["thong_bao"] = (f"Đã cập nhật đến phiên {ngay}; bổ sung nến 1 phút cho {kq['so_ma']} mã "
+                                          f"({client.so_lan_goi} yêu cầu tới SSI)")
+            self.so_lan_cap_nhat_xong += 1
+        except Exception as e:                       # không để lỗi phụ làm hỏng luồng cập nhật chính
+            log.warning("Bổ sung nến 1 phút lỗi: %s", e)
+            self.cap_nhat["thong_bao"] += f" · không lấy được nến 1 phút: {str(e)[:120]}"
 
     def _vong_cap_nhat(self):
         """Chạy khi mới mở web. Sau đó, mỗi ngày làm việc từ 15:05 đến 19:00, cứ 30 phút kiểm tra:

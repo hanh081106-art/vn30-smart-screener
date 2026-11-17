@@ -20,6 +20,15 @@ TIMEOUT_GIAY = 30
 CHI_SO_MAC_DINH = "VN30"                 # rổ dùng cho H1 (sổ lệnh từng giây) và các kiểm định V1-H3 đã đăng ký
 SAN_MAC_DINH = "HOSE"                    # sàn dùng làm thị trường tham chiếu (VNINDEX)
 SAN_PHAN_TICH = ("HOSE", "HNX")          # phạm vi sản phẩm: toàn bộ cổ phiếu phổ thông 2 sàn
+# Nhóm chỉ số dùng làm bộ lọc trên web (thành phần lấy từ securitiesByBoard?index=...). Mỗi nhóm có khoảng số mã
+# hợp lệ: nếu API bỏ qua tham số index và trả cả sàn thì số mã vượt khoảng -> loại, không lưu nhầm.
+NHOM_CHI_SO = {
+    "VN30": ("VN30 · 30 mã vốn hóa lớn, thanh khoản cao nhất HOSE", 20, 40),
+    "VN100": ("VN100 · VN30 + Midcap", 70, 130),
+    "VNMID": ("VN Midcap · vốn hóa vừa", 30, 120),
+    "VNSML": ("VN Smallcap · vốn hóa nhỏ", 30, 300),
+    "HNX30": ("HNX30 · 30 mã lớn nhất HNX", 20, 40),
+}
 MA_TOAN_BO = "TOAN_BO"                   # mã nhóm trong bảng universe cho toàn bộ HOSE + HNX
 BIEN_DO = {"HOSE": 0.07, "HNX": 0.10}   # biên độ dao động giá theo sàn
 NGAY_BAT_DAU_LICH_SU = "2025/05/01"      # khoảng 18 tháng lịch sử cho backtest

@@ -8,6 +8,7 @@ Nhiệm vụ:
 - Ghi log mọi lỗi để xác định nguyên nhân.
 """
 import logging
+from datetime import datetime, timedelta, timezone
 import os
 import time
 
@@ -175,6 +176,54 @@ class SSIClient:
             if len(dong) < page_size:
                 break
         return tat_ca
+
+    # Định dạng thời điểm thử lần lượt cho /data/ohlc (tài liệu ghi YYYY-MM-DD nhưng máy chủ trả 400213 "Invalid
+    # Date/Timestamp Format" ngày 17/11/2026). Định dạng nào được chấp nhận sẽ được nhớ cho các lần gọi sau.
+    DINH_DANG_OHLC = [
+        ("YYYY-MM-DD", lambda d, cuoi: d.strftime("%Y-%m-%d")),
+        ("YYYY-MM-DD HH:MM:SS", lambda d, cuoi: d.strftime("%Y-%m-%d") + (" 23:59:59" if cuoi else " 00:00:00")),
+        ("YYYY-MM-DDTHH:MM:SS", lambda d, cuoi: d.strftime("%Y-%m-%d") + ("T23:59:59" if cuoi else "T00:00:00")),
+        ("YYYY/MM/DD HH:MM:SS", lambda d, cuoi: d.strftime("%Y/%m/%d") + (" 23:59:59" if cuoi else " 00:00:00")),
+        ("DD/MM/YYYY", lambda d, cuoi: d.strftime("%d/%m/%Y")),
+        ("DD/MM/YYYY HH:MM:SS", lambda d, cuoi: d.strftime("%d/%m/%Y") + (" 23:59:59" if cuoi else " 00:00:00")),
+        ("epoch giây", lambda d, cuoi: str(int((d + (timedelta(days=1) - timedelta(seconds=1) if cuoi else timedelta(0))
+                                                  - timedelta(hours=7)).replace(tzinfo=timezone.utc).timestamp()))),
+        ("epoch mili giây", lambda d, cuoi: str(int((d + (timedelta(days=1) - timedelta(seconds=1) if cuoi else timedelta(0))
+                                                      - timedelta(hours=7)).replace(tzinfo=timezone.utc).timestamp()) * 1000)),
+        ("YYYY/MM/DD", lambda d, cuoi: d.strftime("%Y/%m/%d")),
+    ]
+    _dinh_dang_ohlc_dung = None
+
+    def ohlc(self, symbol: str, tu_ngay: str, den_ngay: str, khung: str = "1m", page_size: int = 300) -> list:
+        """Nến OHLCV (GET /data/ohlc; timeFrame 1m/3m/5m/15m/30m/1h/1d; dữ liệu trong ngày chỉ có 1 năm gần nhất).
+        tu_ngay/den_ngay: 'YYYY-MM-DD' (giờ VN). Tự tìm định dạng thời điểm máy chủ chấp nhận; tự lật trang."""
+        tu = datetime.strptime(tu_ngay.replace("/", "-"), "%Y-%m-%d")
+        den = datetime.strptime(den_ngay.replace("/", "-"), "%Y-%m-%d")
+        cac_dd = ([d for d in self.DINH_DANG_OHLC if d[0] == SSIClient._dinh_dang_ohlc_dung]
+                  if SSIClient._dinh_dang_ohlc_dung else self.DINH_DANG_OHLC)
+        loi_cuoi = None
+        for ten, ham in cac_dd:
+            params = {"symbol": symbol, "from": ham(tu, False), "to": ham(den, True), "timeFrame": khung,
+                      "pageSize": page_size}
+            tat_ca = []
+            try:
+                for trang in range(1, 51):
+                    params["pageIndex"] = trang
+                    dong = self.get("/data/ohlc", params)
+                    tat_ca.extend(dong)
+                    if len(dong) < page_size:
+                        break
+            except SSIAPIError as e:
+                if "400213" in str(e) and not SSIClient._dinh_dang_ohlc_dung:
+                    log.info("ohlc: định dạng thời điểm '%s' bị từ chối, thử định dạng khác", ten)
+                    loi_cuoi = e
+                    continue
+                raise
+            if SSIClient._dinh_dang_ohlc_dung is None:
+                SSIClient._dinh_dang_ohlc_dung = ten
+                log.info("ohlc: máy chủ chấp nhận định dạng thời điểm '%s' (ví dụ from=%s)", ten, params["from"])
+            return tat_ca
+        raise SSIAPIError(f"Máy chủ SSI không chấp nhận định dạng thời điểm nào đã thử cho /data/ohlc. Lỗi cuối: {loi_cuoi}")
 
     def index_summary(self, board: str, ngay: str) -> list:
         """Tổng hợp thị trường của một sàn trong một ngày (chỉ số, độ rộng, khối ngoại)."""
