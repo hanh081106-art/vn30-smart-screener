@@ -180,10 +180,11 @@ class SSIClient:
     # Định dạng thời điểm thử lần lượt cho /data/ohlc (tài liệu ghi YYYY-MM-DD nhưng máy chủ trả 400213 "Invalid
     # Date/Timestamp Format" ngày 17/11/2026). Định dạng nào được chấp nhận sẽ được nhớ cho các lần gọi sau.
     DINH_DANG_OHLC = [
+        # Định dạng trong SDK chính thức của SSI (vd from "2026/03/01 00:00:00", to "2026/03/27 23:59:59") -> thử đầu tiên
+        ("YYYY/MM/DD HH:MM:SS", lambda d, cuoi: d.strftime("%Y/%m/%d") + (" 23:59:59" if cuoi else " 00:00:00")),
         ("YYYY-MM-DD", lambda d, cuoi: d.strftime("%Y-%m-%d")),
         ("YYYY-MM-DD HH:MM:SS", lambda d, cuoi: d.strftime("%Y-%m-%d") + (" 23:59:59" if cuoi else " 00:00:00")),
         ("YYYY-MM-DDTHH:MM:SS", lambda d, cuoi: d.strftime("%Y-%m-%d") + ("T23:59:59" if cuoi else "T00:00:00")),
-        ("YYYY/MM/DD HH:MM:SS", lambda d, cuoi: d.strftime("%Y/%m/%d") + (" 23:59:59" if cuoi else " 00:00:00")),
         ("DD/MM/YYYY", lambda d, cuoi: d.strftime("%d/%m/%Y")),
         ("DD/MM/YYYY HH:MM:SS", lambda d, cuoi: d.strftime("%d/%m/%Y") + (" 23:59:59" if cuoi else " 00:00:00")),
         ("epoch giây", lambda d, cuoi: str(int((d + (timedelta(days=1) - timedelta(seconds=1) if cuoi else timedelta(0))
@@ -194,9 +195,10 @@ class SSIClient:
     ]
     _dinh_dang_ohlc_dung = None
 
-    def ohlc(self, symbol: str, tu_ngay: str, den_ngay: str, khung: str = "1m", page_size: int = 300) -> list:
+    def ohlc(self, symbol: str, tu_ngay: str, den_ngay: str, khung: str = "1m", page_size: int = 1000) -> list:
         """Nến OHLCV (GET /data/ohlc; timeFrame 1m/3m/5m/15m/30m/1h/1d; dữ liệu trong ngày chỉ có 1 năm gần nhất).
-        tu_ngay/den_ngay: 'YYYY-MM-DD' (giờ VN). Tự tìm định dạng thời điểm máy chủ chấp nhận; tự lật trang."""
+        tu_ngay/den_ngay: 'YYYY-MM-DD' (giờ VN). Tự tìm định dạng thời điểm máy chủ chấp nhận; tự lật trang
+        (tối đa 1.000 nến/trang theo SDK của SSI; máy chủ trả nến mới nhất trước -> phía đọc tự sắp xếp lại)."""
         tu = datetime.strptime(tu_ngay.replace("/", "-"), "%Y-%m-%d")
         den = datetime.strptime(den_ngay.replace("/", "-"), "%Y-%m-%d")
         cac_dd = ([d for d in self.DINH_DANG_OHLC if d[0] == SSIClient._dinh_dang_ohlc_dung]

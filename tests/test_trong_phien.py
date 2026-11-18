@@ -205,3 +205,33 @@ def test_bo_sung_nen_khong_ghi_de_websocket():
     gia = dict(conn.execute("SELECT minute, close FROM trade_minute WHERE symbol='HPG'").fetchall())
     assert gia["2026-11-17T10:43"] == 20950          # phút đã có từ WebSocket giữ nguyên
     assert gia["2026-11-17T09:15"] == 20900          # phút còn thiếu được bổ sung
+
+
+def test_chi_so_nen_ngay_va_tom_tat():
+    import pandas as pd
+    from src.data.chi_so import phan_tich_nen_ngay, tom_tat_chi_so
+    d = phan_tich_nen_ngay([{"tradingDate": "2026/11/17 00:00:00", "close": "1726.72", "volume": "636279717", "value": "14961453000000"},
+                            {"tradingDate": "2026/11/14 00:00:00", "close": "1736.89", "volume": "1", "value": "1"}])
+    assert list(d["trading_date"]) == ["2026-11-14", "2026-11-17"] and d["close"].iloc[-1] == 1726.72   # chỉ số: không quy đổi
+    t = tom_tat_chi_so(d.assign(ten="VNINDEX"), pd.DataFrame())
+    assert abs(t["doi"] - (1726.72 - 1736.89)) < 1e-9 and abs(t["gt"] / 1e9 - 14961.453) < 1e-6
+
+
+def test_nhap_so_lenh_chi_thay_khi_moi_hon(tmp_path):
+    """Logic nhập sổ lệnh cuối phiên: bản trong tệp chỉ thay bản trên máy khi mới hơn."""
+    import sqlite3
+    from src.data.intraday import ket_noi_intraday
+    may = ket_noi_intraday(tmp_path / "may.db")
+    tep = ket_noi_intraday(tmp_path / "tep.db")
+    may.execute("INSERT INTO quote_latest (symbol, trading_time, bid1) VALUES ('AAA', '2026-11-18T14:45:00', 1)")
+    may.execute("INSERT INTO quote_latest (symbol, trading_time, bid1) VALUES ('BBB', '2026-11-17T14:45:00', 1)")
+    tep.execute("INSERT INTO quote_latest (symbol, trading_time, bid1) VALUES ('AAA', '2026-11-17T14:45:00', 2)")
+    tep.execute("INSERT INTO quote_latest (symbol, trading_time, bid1) VALUES ('BBB', '2026-11-18T14:45:00', 2)")
+    tep.execute("INSERT INTO quote_latest (symbol, trading_time, bid1) VALUES ('CCC', '2026-11-18T14:45:00', 2)")
+    may.commit(); tep.commit(); tep.close()
+    may.execute(f"ATTACH DATABASE '{(tmp_path / 'tep.db').as_posix()}' AS moi")
+    may.execute("INSERT OR REPLACE INTO main.quote_latest (symbol, trading_time, bid1) SELECT symbol, trading_time, bid1 "
+                "FROM moi.quote_latest AS m WHERE NOT EXISTS (SELECT 1 FROM main.quote_latest AS l "
+                "WHERE l.symbol = m.symbol AND l.trading_time >= m.trading_time)")
+    kq = dict(may.execute("SELECT symbol, bid1 FROM quote_latest").fetchall())
+    assert kq == {"AAA": 1, "BBB": 2, "CCC": 2}

@@ -1,65 +1,87 @@
-# Tự động ghi dữ liệu trong phiên (WebSocket SSI) trên máy chủ GitHub - không cần mở máy cá nhân.
-# Key SSI lấy từ GitHub Secrets (Settings > Secrets and variables > Actions), không nằm trong mã nguồn.
-name: Ghi du lieu trong phien
+# TỰ ĐỘNG mỗi ngày giao dịch, trên máy chủ GitHub (không cần mở máy cá nhân, không cần mở web):
+# ghi sổ lệnh toàn sàn HOSE + HNX + UPCoM qua WebSocket SSI đến 15:00, xuất sổ lệnh cuối phiên ra
+# data_sample/so_lenh_cuoi_phien.db.gz rồi commit vào kho. Ai tải dự án về và mở web ngoài giờ giao dịch sẽ thấy
+# bảng giá có sổ lệnh của phiên gần nhất. Key SSI lấy từ GitHub Secrets, không nằm trong mã nguồn.
+name: Ghi so lenh cuoi phien
 
-# Giai đoạn thu thập cho H1 đã chốt ngày 17/11/2026 (xem docs/dieu_chinh_H1.md), nên workflow KHÔNG
-# còn lịch tự động; chỉ giữ nút chạy tay để dùng khi cần minh họa. Phần thời gian thực của web
-# không phụ thuộc workflow này: web tự kết nối WebSocket khi được mở trong giờ giao dịch.
 on:
-  workflow_dispatch:           # bấm chạy tay trong tab Actions
+  # Lịch của GitHub KHÔNG được đảm bảo (thử 17/11/2026 chưa chạy lượt nào; GitHub có thể trễ hoặc bỏ lượt). Đây là
+  # phần cộng thêm, không phải điều kiện để web hoạt động: lượt nào chạy được thì có thêm sổ lệnh cuối phiên đó.
+  schedule:
+    - cron: "5 7 * * 1-5"      # 14:05 VN
+    - cron: "15 7 * * 1-5"     # 14:15 VN
+    - cron: "25 7 * * 1-5"     # 14:25 VN
+  workflow_dispatch:           # hoặc bấm chạy tay trong tab Actions
     inputs:
       den_gio:
         description: "Dừng lúc HH:MM (giờ VN)"
         default: "15:00"
-      tu_dong:
-        description: "1 = do dịch vụ hẹn giờ gọi (áp dụng giới hạn ngày và bỏ lượt trùng)"
-        default: "0"
+
+permissions:
+  contents: write              # để commit tệp sổ lệnh cuối phiên vào kho
 
 concurrency:
-  group: ghi-trong-phien
+  group: ghi-so-lenh
   cancel-in-progress: false
 
 jobs:
   ghi:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Kiểm tra có cần chạy không
+        id: kt
+        env:
+          TZ: Asia/Ho_Chi_Minh
+        run: |
+          HOM_NAY="$(date +%F)"; BAY_GIO="$(date +%H:%M)"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [[ "$BAY_GIO" > "14:40" ]]; then echo "Đã quá 14:40, bỏ qua lượt dự phòng."; echo "chay=0" >> $GITHUB_OUTPUT; exit 0; fi
+            if git log -1 --format=%s -- data_sample/so_lenh_cuoi_phien.db.gz | grep -q "$HOM_NAY"; then
+              echo "Phiên $HOM_NAY đã được xuất."; echo "chay=0" >> $GITHUB_OUTPUT; exit 0; fi
+          fi
+          echo "chay=1" >> $GITHUB_OUTPUT
       - uses: actions/setup-python@v5
+        if: steps.kt.outputs.chay == '1'
         with:
           python-version: "3.12"
-      - name: Cài thư viện cần cho bộ ghi
-        run: pip install requests python-dotenv pandas "ssi-sdk>=3.3"
+      - name: Cài thư viện
+        if: steps.kt.outputs.chay == '1'
+        run: pip install requests python-dotenv pandas numpy "ssi-sdk>=3.3"
       - name: Chuẩn bị danh sách mã (từ dữ liệu mẫu)
+        if: steps.kt.outputs.chay == '1'
         run: |
           mkdir -p data
-          if [ -f data_sample/screener.db.gz ]; then gunzip -c data_sample/screener.db.gz > data/screener.db;
-          else cp data_sample/screener.db data/screener.db; fi
-      - name: Ghi dữ liệu
+          gunzip -c data_sample/screener.db.gz > data/screener.db
+      - name: Ghi sổ lệnh đến hết phiên
+        if: steps.kt.outputs.chay == '1'
         env:
           SSI_API_KEY: ${{ secrets.SSI_API_KEY }}
           SSI_API_SECRET: ${{ secrets.SSI_API_SECRET }}
           TZ: Asia/Ho_Chi_Minh
         run: |
-          TU_DONG="0"
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.tu_dong }}" = "1" ]; then TU_DONG="1"; fi
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then DEN="${{ inputs.den_gio }}";
-          elif [ "$(TZ=Asia/Ho_Chi_Minh date +%H)" -lt 12 ]; then DEN="11:35"; else DEN="14:35"; fi
-          # Kế hoạch kiểm định H1 chỉ dùng dữ liệu đến hết 17/11/2026 -> dữ liệu sau ngày đó không đưa vào H1
-          # (tiết kiệm phút chạy miễn phí; vẫn có thể bấm chạy tay nếu cần)
-          if [ "$TU_DONG" = "1" ] && [[ "$(TZ=Asia/Ho_Chi_Minh date +%F)" > "2026-11-17" ]]; then
-            echo "Đã hết giai đoạn thu thập (sau 17/11/2026), không ghi."; exit 0; fi
-          BAY_GIO="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
-          if [ "$TU_DONG" = "1" ] && [[ "$BAY_GIO" > "$DEN" ]]; then
-            echo "Đã quá $DEN - buổi này đã kết thúc, bỏ qua lượt chạy dự phòng."; exit 0; fi
+          DEN="${{ inputs.den_gio }}"; DEN="${DEN:-15:00}"
           echo "Ghi đến $DEN (giờ VN)"
           python ghi_du_lieu_trong_phien.py --den "$DEN"
-      - name: Lưu dữ liệu đã ghi (tải về ở tab Actions)
-        if: always()
+      - name: Xuất sổ lệnh cuối phiên và commit
+        if: steps.kt.outputs.chay == '1'
+        env:
+          TZ: Asia/Ho_Chi_Minh
+        run: |
+          python xuat_so_lenh_cuoi_phien.py
+          if [ -f data_sample/so_lenh_cuoi_phien.db.gz ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data_sample/so_lenh_cuoi_phien.db.gz
+            git commit -m "Tu dong: so lenh cuoi phien $(date +%F)" || echo "Không có thay đổi."
+            git pull --rebase --autostash || true
+            git push
+          fi
+      - name: Lưu nhật ký (tải về ở tab Actions nếu cần kiểm tra)
+        if: always() && steps.kt.outputs.chay == '1'
         uses: actions/upload-artifact@v4
         with:
-          name: intraday-${{ github.run_id }}
-          path: |
-            data/intraday.db
-            logs/
-          retention-days: 30
+          name: nhat-ky-${{ github.run_id }}
+          path: logs/
+          retention-days: 7

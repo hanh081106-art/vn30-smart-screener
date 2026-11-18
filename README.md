@@ -1,6 +1,6 @@
-# Smart Screener HOSE + HNX
+# Smart Screener HOSE · HNX · UPCoM
 
-**Bộ lọc đa nhân tố, cảnh báo rủi ro và bảng giá thời gian thực cho toàn bộ cổ phiếu HOSE + HNX**
+**Bộ lọc đa nhân tố, cảnh báo rủi ro và bảng giá thời gian thực cho toàn bộ cổ phiếu HOSE, HNX và UPCoM**
 Đồ án cuối kỳ – Gói phần mềm ứng dụng cho tài chính 1 · Nguồn dữ liệu: **SSI FastConnect API v3** (REST + WebSocket)
 
 > Công cụ phân tích học thuật, **không phải khuyến nghị đầu tư**.
@@ -73,21 +73,31 @@ streamlit run app.py
 
 | Lệnh | Việc |
 |---|---|
-| `python thu_thap_lich_su.py` | Tải lịch sử toàn bộ HOSE + HNX (từ 05/2025) – **một lần, khoảng 35–40 phút, chạy tiếp được nếu bị dừng** |
+| `python thu_thap_lich_su.py` | Tải lịch sử toàn bộ HOSE + HNX + UPCoM (từ 05/2025) – **một lần, khoảng 70–80 phút, chạy tiếp được nếu bị dừng** |
 | `python cap_nhat_hang_ngay.py` | Cập nhật các phiên còn thiếu (web cũng tự làm) |
 | `python ghi_du_lieu_trong_phien.py` | Ghi WebSocket toàn sàn trong phiên mà không cần mở web |
 | `python chay_backtest.py` | Backtest V1 (VN30), xuất CSV vào `ket_qua/` |
 | `python chay_kiem_dinh.py` | Kiểm định H2, H3 (VN30) và H4 (mã ngoài VN30) theo kế hoạch đăng ký trước |
+| `python sua_gia_dieu_chinh.py` | Kiểm tra và sửa lịch sử giá lệch gốc điều chỉnh sau cổ tức/chia tách (web tự làm sau mỗi lần cập nhật) |
+| `python xuat_so_lenh_cuoi_phien.py` | Xuất sổ lệnh cuối phiên gần nhất ra `data_sample/` (máy chủ GitHub tự chạy mỗi ngày) |
 | `python bo_sung_nen_phut.py` | Lấy lại nến 1 phút của phiên mới nhất từ SSI cho các mã chưa có dữ liệu trong phiên (web tự làm sau 15:05) |
 | `python gop_du_lieu_trong_phien.py` | Gộp dữ liệu trong phiên tải từ GitHub Actions |
 | `python cap_nhat_du_lieu_mau.py` | Đóng gói dữ liệu hiện tại thành `data_sample/screener.db.gz` |
-| `python -m pytest -v` | Chạy 55 kiểm thử tự động |
+| `python -m pytest -v` | Chạy 59 kiểm thử tự động |
 
-### Ghi dữ liệu trong phiên trên GitHub (tùy chọn)
-Workflow `.github/workflows/ghi_trong_phien.yml` chạy bộ ghi WebSocket trên máy chủ GitHub (key lấy từ **GitHub Secrets**),
-chỉ chạy khi bấm tay trong tab Actions. **Không cần cho việc chấm:** khi mở web trong giờ giao dịch (09:00–15:00, thứ Hai–thứ Sáu),
-web tự kết nối WebSocket và cập nhật bảng giá, biểu đồ theo thời gian thực. Ngoài giờ giao dịch, web hiển thị phiên gần nhất
-và ghi rõ thời điểm của dữ liệu.
+### Web hoạt động thế nào khi mở vào các thời điểm khác nhau (không cần máy nào bật sẵn)
+| Mở web lúc | Thấy gì |
+|---|---|
+| Trong giờ giao dịch (09:00–15:00) | Mọi thứ trực tiếp: bảng giá có sổ lệnh 3 bước giá, khớp lệnh, biểu đồ trong phiên, bảng chỉ số (web tự kết nối WebSocket SSI) |
+| Ngoài giờ giao dịch | Phiên gần nhất đến lúc đóng cửa: giá, khối lượng, cao/thấp, khối ngoại, nến 1 phút mọi mã, bảng chỉ số (web tự lấy từ SSI qua REST trong vài phút sau khi mở) |
+
+**Giới hạn của nguồn dữ liệu:** SSI không cung cấp sổ lệnh 3 bước giá của phiên đã qua qua REST (đã thử kết nối WebSocket
+lúc 17:27 ngày 17/11/2026: không nhận thông điệp nào). Sổ lệnh của một phiên chỉ có nếu phiên đó có một bộ ghi đang chạy.
+Ô thiếu sổ lệnh được để trống và đánh dấu `*`, không tự điền.
+
+Phần cộng thêm (không bắt buộc): workflow `.github/workflows/ghi_trong_phien.yml` thử ghi sổ lệnh trên máy chủ GitHub mỗi
+ngày giao dịch rồi commit `data_sample/so_lenh_cuoi_phien.db.gz`; lịch của GitHub không được đảm bảo. Có thể thay bằng lịch
+Windows trên một máy bật vào giờ đó (`CAI_LICH_TU_DONG.bat`). Khi mở web, sổ lệnh trong tệp được nạp nếu đúng phiên đang xem.
 
 ### Diễn biến trong phiên khi web không mở
 Khi mở web (có key SSI), web tự cập nhật dữ liệu ngày rồi **tự lấy lại nến 1 phút** của phiên mới nhất cho mọi mã chưa có
@@ -128,7 +138,7 @@ SSI FastConnect API v3 ──REST──► src/ssi_api/client.py   (token, giớ
 | `stock_daily` | `securitiesSummary?symbol=` | OHLC (giá **đã điều chỉnh**), GT/KL khớp, KL & số lệnh đặt mua/bán, khối ngoại, room |
 | `index_daily` | `securitiesSummary?index=VN30` | Chỉ số VN30 (benchmark) |
 | `market_daily` | `indexSummary?board=HOSE/HNX` | VNINDEX, HNX-Index, số mã tăng/giảm/trần/sàn, khối ngoại ròng |
-| `universe` | `securitiesByBoard` | Toàn bộ cổ phiếu HOSE + HNX (sàn, tên, ngành ICB); rổ VN30 |
+| `universe` | `securitiesByBoard` | Toàn bộ cổ phiếu HOSE + HNX + UPCoM (sàn, tên, ngành ICB); rổ VN30 |
 | `master_daily` | `masterdata` | Giá tham chiếu, trần, sàn chính thức |
 | `trade_minute`, `quote_minute`, `quote_latest`, `room_latest` | WebSocket | Nến 1 phút, sổ lệnh cuối phút, trạng thái mới nhất – mọi mã |
 | `quotes`, `trades`, `rooms` | WebSocket | Sổ lệnh từng giây, từng lệnh khớp, room – riêng VN30 (kiểm định H1) |

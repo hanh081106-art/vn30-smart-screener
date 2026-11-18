@@ -53,7 +53,8 @@ def _thoi_gian_phut(d: dict) -> str | None:
     return None
 
 
-def phan_tich_nen(cac_dong: list, gia_dong_cua_ngay: float = None) -> pd.DataFrame:
+def phan_tich_nen(cac_dong: list, gia_dong_cua_ngay: float = None, quy_doi: bool = True,
+                  giu_gia_tri: bool = False) -> pd.DataFrame:
     """Danh sách nến thô -> bảng theo cấu trúc trade_minute. Đơn vị giá: nếu SSI trả theo nghìn đồng (vd '13.60')
     thì quy về đồng, xác định bằng cách so với giá đóng cửa ngày (đồng) của chính mã đó; không có thì dùng ngưỡng 1.000."""
     dong = []
@@ -69,7 +70,9 @@ def phan_tich_nen(cac_dong: list, gia_dong_cua_ngay: float = None) -> pd.DataFra
         return pd.DataFrame()
     n = pd.DataFrame(dong).drop_duplicates("minute", keep="last").sort_values("minute").reset_index(drop=True)
     gia_cuoi = n["close"].median()
-    if gia_dong_cua_ngay and gia_dong_cua_ngay > 0:
+    if not quy_doi:                                            # chỉ số: điểm, không quy đổi đơn vị
+        he_so = 1.0
+    elif gia_dong_cua_ngay and gia_dong_cua_ngay > 0:
         he_so = 1000.0 if abs(gia_cuoi * 1000 / gia_dong_cua_ngay - 1) < abs(gia_cuoi / gia_dong_cua_ngay - 1) else 1.0
     else:
         he_so = 1000.0 if n["close"].median() < 1000 else 1.0
@@ -86,11 +89,15 @@ def phan_tich_nen(cac_dong: list, gia_dong_cua_ngay: float = None) -> pd.DataFra
     n["sell_volume"] = np.nan
     n["last_qty"] = np.nan
     n["last_time"] = None
-    return n.drop(columns=["value"])
+    return n if giu_gia_tri else n.drop(columns=["value"])
 
 
 def ma_can_bo_sung(conn_i, ngay: str, cac_ma: list) -> list:
-    """Mã chưa có nến phút ngày đó, hoặc chỉ có một phần (bộ ghi bắt đầu sau 09:20)."""
+    """Mã chưa có nến phút ngày đó, hoặc chỉ có một phần (bộ ghi bắt đầu sau 09:20). Mã đã lấy qua REST cho ngày đó
+    (bảng nen_rest_da_lay) thì không lấy lại - tránh gọi lại mãi các mã ít giao dịch có lệnh khớp đầu tiên sau 09:20."""
+    conn_i.execute("CREATE TABLE IF NOT EXISTS nen_rest_da_lay (symbol TEXT, ngay TEXT, PRIMARY KEY (symbol, ngay))")
+    da_lay = {r[0] for r in conn_i.execute("SELECT symbol FROM nen_rest_da_lay WHERE ngay = ?", [ngay])}
+    cac_ma = [m for m in cac_ma if m not in da_lay]
     co = pd.read_sql_query("SELECT symbol, MIN(minute) AS dau, COUNT(*) AS n FROM trade_minute "
                            "WHERE minute >= ? AND minute < ? GROUP BY symbol", conn_i, params=[ngay, ngay + "T99"])
     du = set(co.loc[co["dau"] <= ngay + "T09:20", "symbol"])
@@ -133,6 +140,8 @@ def bo_sung_nen_phut(client, conn_i, ngay: str, cac_ma: list, gia_dong_cua: dict
         conn_i.executemany(f"INSERT OR IGNORE INTO trade_minute ({','.join(cot)}) VALUES ({','.join('?' * len(cot))})",
                            [tuple(None if (isinstance(v, float) and np.isnan(v)) else v for v in r)
                             for r in n[cot].itertuples(index=False)])
+        conn_i.execute("CREATE TABLE IF NOT EXISTS nen_rest_da_lay (symbol TEXT, ngay TEXT, PRIMARY KEY (symbol, ngay))")
+        conn_i.execute("INSERT OR IGNORE INTO nen_rest_da_lay VALUES (?, ?)", [ma, ngay])
         conn_i.commit()
         kq["so_ma"] += 1
         kq["so_nen"] += len(n)

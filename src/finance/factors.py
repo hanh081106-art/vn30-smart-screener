@@ -60,15 +60,28 @@ def tinh_nhan_to(bang: dict) -> dict:
     vol_ngay = ret.rolling(n, min_periods=_toi_thieu(n)).std()
     dong_luong = r_n / (vol_ngay * np.sqrt(n))
 
-    # 2) Thanh khoản: log của giá trị giao dịch bình quân 20 phiên (VND)
+    # Phiên KHÔNG có dòng dữ liệu của một mã đã niêm yết = phiên không khớp lệnh (SSI không trả dòng khi không giao
+    # dịch; mã UPCoM/HNX ít thanh khoản rất hay gặp). Về kinh tế, giá trị giao dịch phiên đó bằng 0, nên ADTV phải
+    # tính cả các phiên này - nếu chỉ lấy trung bình trên các phiên có giao dịch thì thanh khoản bị THỔI PHỒNG
+    # (vd khớp 15/20 phiên, mỗi phiên 13 tỷ -> ADTV thật 9,75 tỷ < ngưỡng 10 tỷ, cách cũ ra 13 tỷ).
+    co_dong = close.notna()
+    da_niem_yet = co_dong.cummax()                       # từ phiên đầu tiên có dữ liệu trở đi
+    so_phien_gd = co_dong.astype(float)
+
+    # 2) Thanh khoản: log của giá trị giao dịch bình quân 20 phiên (VND), phiên không giao dịch tính = 0.
+    #    Vẫn yêu cầu >= 75% số phiên có giao dịch (như trước) để có đủ thông tin.
     m = c.CUA_SO_THANH_KHOAN
-    adtv = value.rolling(m, min_periods=_toi_thieu(m)).mean()
+    gt = value.where(co_dong, 0.0).where(da_niem_yet)
+    adtv = gt.rolling(m, min_periods=_toi_thieu(m)).mean().where(
+        so_phien_gd.rolling(m, min_periods=1).sum() >= _toi_thieu(m))
     thanh_khoan = np.log(adtv.where(adtv > 0))
 
     # 3) Khối ngoại: giá trị mua ròng bình quân 10 phiên chia ADTV20
-    #    (= tỷ trọng giao dịch của thị trường mà khối ngoại hấp thụ ròng, so sánh được giữa các mã)
+    #    (= tỷ trọng giao dịch của thị trường mà khối ngoại hấp thụ ròng, so sánh được giữa các mã).
+    #    Phiên không giao dịch: mua ròng = 0. Phiên CÓ giao dịch nhưng thiếu số liệu khối ngoại: giữ NaN (không đoán).
     k = c.CUA_SO_KHOI_NGOAI
-    khoi_ngoai = bang["fnet"].rolling(k, min_periods=_toi_thieu(k)).mean() / adtv
+    fnet = bang["fnet"].where(co_dong, 0.0).where(da_niem_yet)
+    khoi_ngoai = fnet.rolling(k, min_periods=_toi_thieu(k)).mean() / adtv
 
     # 4) Mất cân bằng cung cầu: (KL đặt mua - KL đặt bán) / (KL đặt mua + KL đặt bán), bình quân 5 phiên
     b, s = bang["buy_vol"], bang["sell_vol"]

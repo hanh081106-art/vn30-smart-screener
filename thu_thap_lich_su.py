@@ -1,4 +1,4 @@
-"""CHẠY MỘT LẦN (người phát triển): tải lịch sử toàn bộ cổ phiếu HOSE + HNX vào data/screener.db
+"""CHẠY MỘT LẦN (người phát triển): tải lịch sử toàn bộ cổ phiếu HOSE + HNX + UPCoM vào data/screener.db
 
 Lần đầu mất khoảng 35-40 phút (khoảng 700 mã x 4 lần gọi, có giãn cách để không vượt giới hạn tần suất).
 CHẠY TIẾP ĐƯỢC: nếu bị dừng giữa chừng, chạy lại lệnh này sẽ bỏ qua phần đã tải.
@@ -40,7 +40,7 @@ def main():
     try:
         collector.thu_thap_chi_so(client, conn, tu, den)          # chỉ số VN30 (mốc so sánh)
         collector.lay_danh_sach_ma(client, conn)                  # 30 mã VN30
-        cac_ma = collector.lay_danh_sach_toan_bo(client, conn)    # toàn bộ HOSE + HNX
+        cac_ma = collector.lay_danh_sach_toan_bo(client, conn)    # toàn bộ HOSE + HNX + UPCoM
         collector.lay_cac_nhom_chi_so(client, conn, cac_ma)       # VN100, Midcap, Smallcap, HNX30 (bộ lọc trên web)
         print(f"\nSẽ tải {len(cac_ma)} mã. Ước tính lần đầu: {len(cac_ma) * 4 * 0.6 / 60:.0f} phút "
               "(mã đã có dữ liệu sẽ được bỏ qua phần đã tải).\n")

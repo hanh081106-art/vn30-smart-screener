@@ -40,10 +40,20 @@ def main():
     can = ma_can_bo_sung(conn_i, ngay, cac_ma)
     print(f"Phiên {ngay}: {len(cac_ma)} mã có giao dịch, {len(can)} mã cần bổ sung nến 1 phút "
           f"(ước tính {len(can) * 0.45 / 60:.0f} phút).")
-    if not can:
-        return
     bat_dau = time.time()
     client = tao_client_tu_env()
+    if not a.ma:                                   # bảng chỉ số (VNINDEX, VN30, HNX30, VNXALL, HNX, UPCoM)
+        from datetime import datetime, timedelta
+        from src.data.chi_so import cap_nhat_chi_so
+        tu = (datetime.strptime(ngay, "%Y-%m-%d") - timedelta(days=30)).strftime("%Y-%m-%d")
+        try:
+            kq_cs = cap_nhat_chi_so(client, conn_i, ngay, tu, ngay)
+            print("Chỉ số:", " · ".join(f"{k}: {v}" for k, v in kq_cs.items()))
+        except SSIAPIError as e:
+            print("Không lấy được bảng chỉ số:", e)
+    if not can:
+        conn_i.close()
+        return
     try:
         kq = bo_sung_nen_phut(client, conn_i, ngay, can, gia, in_mau=True,
                               tien_do=lambda i, n: print(f"\r  {i}/{n}", end="", flush=True) if i % 10 == 0 or i == n else None)

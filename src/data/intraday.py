@@ -1,7 +1,7 @@
 """Bộ ghi dữ liệu trong phiên từ WebSocket SSI -> data/intraday.db
 
 Đáp ứng yêu cầu đề (Mục 4): "ít nhất 01 luồng WebSocket có lưu trữ dữ liệu".
-Phạm vi: toàn bộ HOSE + HNX (subscribe_board). Để dung lượng hợp lý:
+Phạm vi: toàn bộ HOSE + HNX + UPCoM (subscribe_board). Để dung lượng hợp lý:
 - MỌI mã: nến 1 phút (trade_minute), sổ lệnh cuối mỗi phút (quote_minute), trạng thái mới nhất
   (quote_latest, room_latest) - đủ cho bảng giá và biểu đồ phút.
 - Rổ VN30: thêm sổ lệnh từng giây (quotes), từng lệnh khớp (trades), room (rooms) - phục vụ kiểm định H1
@@ -83,6 +83,8 @@ def ket_noi_intraday(duong_dan=None) -> sqlite3.Connection:
         config.THU_MUC_DATA.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(duong_dan), check_same_thread=False, timeout=30)
     conn.executescript(SCHEMA)
+    from src.data.chi_so import tao_bang as tao_bang_chi_so   # bảng chỉ số (nến ngày/phút lấy qua REST)
+    tao_bang_chi_so(conn)
     return conn
 
 
@@ -329,13 +331,13 @@ def dung_bang_phut_tu_du_lieu_cu(conn) -> int:
 
 
 def dang_ky_toan_san(streaming, cac_ma_du_phong: list, ghi_su_kien=None) -> str:
-    """Đăng ký nhận dữ liệu toàn sàn HOSE + HNX. Cách 1: subscribe_board (đã kiểm chứng 17/11/2026).
+    """Đăng ký nhận dữ liệu toàn sàn HOSE + HNX + UPCoM. Cách 1: subscribe_board (đã kiểm chứng 17/11/2026).
     Nếu lỗi: đăng ký theo danh sách mã, mỗi lần 100 mã."""
     import time as _t
     try:
         from ssi_sdk.enums import Board
-        streaming.subscribe_board([Board.HOSE, Board.HNX])
-        cach = "subscribe_board HOSE+HNX"
+        streaming.subscribe_board([Board.HOSE, Board.HNX, Board.UPCOM])
+        cach = "subscribe_board HOSE+HNX+UPCOM"
     except Exception as e:                      # noqa: BLE001 - mọi lỗi đều chuyển sang cách dự phòng
         for i in range(0, len(cac_ma_du_phong), 100):
             streaming.subscribe_symbol(cac_ma_du_phong[i:i + 100])

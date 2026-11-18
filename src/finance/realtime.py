@@ -12,6 +12,7 @@ from datetime import date, datetime, time, timedelta
 import numpy as np
 import pandas as pd
 
+from src import config
 from src.analytics.backtest import spearman
 
 # Khung giờ giao dịch HOSE (giờ VN)
@@ -192,18 +193,18 @@ def kiem_dinh_h1(quotes: pd.DataFrame) -> dict:
 
 # ---------------- Bảng giá & chuỗi trong phiên (toàn thị trường) ----------------
 def buoc_gia(gia: float, san: str = "HOSE") -> int:
-    """Bước giá cổ phiếu. HOSE: < 10.000 đ: 10 đ; 10.000-49.950 đ: 50 đ; >= 50.000 đ: 100 đ. HNX: 100 đ."""
-    if san == "HNX":
+    """Bước giá cổ phiếu. HOSE: < 10.000 đ: 10 đ; 10.000-49.950 đ: 50 đ; >= 50.000 đ: 100 đ. HNX, UPCoM: 100 đ."""
+    if san in ("HNX", "UPCOM"):
         return 100
     return 10 if gia < 10_000 else (50 if gia < 50_000 else 100)
 
 
 def gia_tran_san(tham_chieu: float, san: str = "HOSE") -> tuple:
-    """Giá trần/sàn theo biên độ của sàn (HOSE ±7%, HNX ±10%): trần làm tròn XUỐNG, sàn làm tròn LÊN theo bước giá.
+    """Giá trần/sàn theo biên độ của sàn (HOSE ±7%, HNX ±10%, UPCoM ±15%): trần làm tròn XUỐNG, sàn làm tròn LÊN theo bước giá.
     Chỉ dùng khi không có masterdata; ngày giao dịch không hưởng quyền giá tham chiếu khác giá đóng cửa."""
     if tham_chieu is None or pd.isna(tham_chieu) or tham_chieu <= 0:
         return np.nan, np.nan
-    bien_do = {"HOSE": 0.07, "HNX": 0.10}.get(san, 0.07)
+    bien_do = config.BIEN_DO.get(san, 0.07)
     tran, san_ = tham_chieu * (1 + bien_do), tham_chieu * (1 - bien_do)
     b_tran, b_san = buoc_gia(tran, san), buoc_gia(san_, san)
     return float(np.floor(tran / b_tran + 1e-9) * b_tran), float(np.ceil(san_ / b_san - 1e-9) * b_san)

@@ -197,3 +197,24 @@ def test_tai_tiep_khong_tai_lai_phan_da_co():
     collector.thu_thap_gia(K(), conn, ["FPT", "NEW"], date(2025, 5, 1), date(2026, 11, 16))
     assert goi["FPT"][0] == "2026/11/02"
     assert goi["NEW"][0] == "2025/05/01" and len(goi["NEW"]) >= 4
+
+
+def test_phat_hien_gia_lech_goc_dieu_chinh():
+    """Bậc tăng KÉO DÀI của hệ số điều chỉnh (dòng cũ thiếu một lần điều chỉnh) -> báo lệch. Nhiễu 1 phiên, chuỗi nhất
+    quán (hệ số giảm dần), và mã đã tải lại toàn bộ sau ngày lệch -> không báo."""
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE stock_daily (symbol TEXT, trading_date TEXT, implied_adj_factor REAL)")
+    conn.execute("CREATE TABLE collection_log (id INTEGER PRIMARY KEY, run_at TEXT, task TEXT, rows INTEGER, "
+                 "status TEXT, note TEXT)")
+    ngay = [f"2026-10-{d:02d}" for d in range(1, 21)]
+    dong = []
+    for i, d in enumerate(ngay):
+        dong.append(("LECH", d, 1.0 if i < 10 else 1.2))          # bậc tăng kéo dài từ phiên thứ 11
+        dong.append(("DUNG", d, 1.2 if i < 10 else 1.0))          # sự kiện quyền điều chỉnh đúng
+        dong.append(("NHIEU", d, 1.08 if i == 7 else 1.0))        # nhiễu một phiên
+        dong.append(("DA_SUA", d, 1.0 if i < 10 else 1.2))        # giống LECH nhưng đã tải lại toàn bộ
+    conn.executemany("INSERT INTO stock_daily VALUES (?,?,?)", dong)
+    conn.execute("INSERT INTO collection_log (run_at, task, rows, status) VALUES ('2026-11-18 15:20:00', "
+                 "'dieu_chinh_DA_SUA', 20, 'OK')")
+    assert storage.ma_lech_goc_dieu_chinh(conn) == {"LECH": "2026-10-11"}

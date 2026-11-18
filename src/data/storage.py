@@ -166,3 +166,40 @@ def bao_cao_do_phu(conn) -> pd.DataFrame:
                SUM(CASE WHEN quality_flag IS NOT NULL THEN 1 ELSE 0 END) AS so_dong_gan_co
         FROM stock_daily GROUP BY symbol ORDER BY symbol
     """, conn)
+
+
+def ma_lech_goc_dieu_chinh(conn, cac_ma: list = None, nguong: float = 0.01) -> dict:
+    """Phát hiện mã có lịch sử giá LỆCH GỐC ĐIỀU CHỈNH.
+
+    SSI trả giá lịch sử đã điều chỉnh theo các sự kiện quyền (cổ tức, chia tách) tính đến lúc tải. Cập nhật hằng ngày
+    chỉ lấy lại vài ngày gần nhất, nên khi một sự kiện quyền xảy ra SAU lần tải đầu, các dòng cũ vẫn theo gốc cũ còn
+    dòng mới theo gốc mới -> xuất hiện một "lợi suất" giả đúng bằng tỷ lệ điều chỉnh, làm sai động lượng, độ biến
+    động, rủi ro và backtest.
+
+    Cách phát hiện (không cần gọi API): hệ số điều chỉnh ngầm f = giá trị khớp thực / (giá bình quân đã điều chỉnh x
+    khối lượng). Với chuỗi điều chỉnh NHẤT QUÁN, f của phiên cũ >= f của phiên mới hơn. Lệch gốc là một BẬC TĂNG KÉO DÀI
+    của f: trung vị f của 5 phiên từ t trở đi lớn hơn trung vị 5 phiên trước t quá `nguong`. Dùng trung vị để không báo
+    nhầm khi f nhiễu một vài phiên (giá bình quân làm tròn ở mã giá thấp, phiên có số liệu bất thường).
+
+    Mã đã được TẢI LẠI TOÀN BỘ sau ngày phát hiện thì bỏ qua: chuỗi đó do SSI trả trong MỘT lần tải nên nhất quán theo
+    định nghĩa; nếu f vẫn tăng thì đó là đặc điểm số liệu của SSI (vd gộp cổ phiếu), không phải lệch gốc do cập nhật.
+    Trả về {mã: ngày phát hiện lệch}."""
+    q = "SELECT symbol, trading_date, implied_adj_factor AS f FROM stock_daily WHERE implied_adj_factor > 0"
+    df = pd.read_sql_query(q, conn)
+    if cac_ma is not None:
+        df = df[df["symbol"].isin(cac_ma)]
+    if df.empty:
+        return {}
+    df = df.sort_values(["symbol", "trading_date"]).reset_index(drop=True)
+    g = df.groupby("symbol")["f"]
+    df["truoc"] = g.transform(lambda x: x.rolling(5, min_periods=3).median().shift(1))
+    df["sau"] = g.transform(lambda x: x[::-1].rolling(5, min_periods=3).median()[::-1])
+    buoc = (df["f"] > df["truoc"] * (1 + nguong)) & (df["sau"] > df["truoc"] * (1 + nguong))
+    lech = df[buoc].groupby("symbol")["trading_date"].first().to_dict()
+    if not lech:
+        return {}
+    da_tai_lai = {}
+    for task, run_at in conn.execute("SELECT task, MAX(run_at) FROM collection_log "
+                                     "WHERE task LIKE 'dieu_chinh_%' AND status = 'OK' GROUP BY task"):
+        da_tai_lai[task[len("dieu_chinh_"):]] = (run_at or "")[:10]
+    return {m: d for m, d in lech.items() if not (m in da_tai_lai and da_tai_lai[m] >= d)}

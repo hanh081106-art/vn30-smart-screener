@@ -46,7 +46,7 @@ def tinh_diem(nt: dict, trong_so: dict, nguong_adtv: float = config.NGUONG_ADTV_
     return {"diem": diem, "z": z, "mask": mask}
 
 
-def bang_xep_hang(nt: dict, kq: dict, ngay: str) -> pd.DataFrame:
+def bang_xep_hang(nt: dict, kq: dict, ngay: str, nguong_adtv: float = config.NGUONG_ADTV_TOI_THIEU) -> pd.DataFrame:
     """Bảng xếp hạng của MỘT phiên, kèm giá trị thô, điểm z, ghi chú lý do/cảnh báo."""
     cac_ma = nt["dong_luong"].columns
     df = pd.DataFrame(index=cac_ma)
@@ -64,8 +64,8 @@ def bang_xep_hang(nt: dict, kq: dict, ngay: str) -> pd.DataFrame:
         if pd.isna(r["diem"]):
             if pd.isna(r["adtv20_ty"]) or pd.isna(r["tho_dong_luong"]) or pd.isna(r["tho_rui_ro"]):
                 g.append("Không đủ lịch sử để tính nhân tố bắt buộc")
-            elif r["adtv20_ty"] * 1e9 < config.NGUONG_ADTV_TOI_THIEU:
-                g.append("Thanh khoản dưới ngưỡng 10 tỷ/phiên")
+            elif r["adtv20_ty"] * 1e9 < nguong_adtv:
+                g.append(f"Thanh khoản dưới ngưỡng {nguong_adtv / 1e9:,.0f} tỷ/phiên")
             else:
                 g.append("Không xếp hạng")
         else:

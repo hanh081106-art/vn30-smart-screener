@@ -1,7 +1,7 @@
 """Gom các bước: đọc CSDL -> nhân tố -> điểm. Dùng chung cho script và web.
 
 Phạm vi (pham_vi):
-- "TOAN_BO"    : toàn bộ cổ phiếu HOSE + HNX (phạm vi của sản phẩm)
+- "TOAN_BO"    : toàn bộ cổ phiếu HOSE + HNX + UPCoM (phạm vi của sản phẩm)
 - "VN30"       : 30 mã VN30 (phạm vi của các kiểm định V1, H2, H3 đã đăng ký trước - giữ nguyên)
 - "NGOAI_VN30" : HOSE + HNX trừ VN30 (phạm vi của kiểm định H4 đăng ký trước)
 Với CSDL cũ chỉ có VN30, "TOAN_BO" tự quay về VN30.
@@ -40,21 +40,42 @@ def doc_du_lieu(conn, pham_vi: str = config.MA_TOAN_BO) -> dict:
     index = storage.doc_bang(conn, "index_daily").sort_values("trading_date")
     universe = storage.doc_bang(conn, "universe")
     dm = danh_muc_ma(universe)
-    if not dm.empty:
-        if pham_vi == "VN30":
-            dm = dm[dm["la_vn30"]]
-        elif pham_vi == "NGOAI_VN30":
-            dm = dm[~dm["la_vn30"]]
-        stock = stock[stock["symbol"].isin(dm["symbol"])]
     market = market_all[market_all["board"] == config.SAN_MAC_DINH].reset_index(drop=True)
     market_hnx = market_all[market_all["board"] == "HNX"].reset_index(drop=True)
+    market_upcom = market_all[market_all["board"] == "UPCOM"].reset_index(drop=True)
     lich = sorted(market["trading_date"].unique())
     if not dm.empty and not stock.empty:          # ADTV20 tại phiên mới nhất (tỷ đồng) - dùng cho bộ lọc thanh khoản
         gan_day = stock[stock["trading_date"].isin(lich[-20:])]
         adtv = gan_day.groupby("symbol")["match_value"].sum() / max(len(lich[-20:]), 1) / 1e9
         dm = dm.assign(adtv_ty=dm["symbol"].map(adtv).fillna(0.0))
-    return {"stock": stock, "market": market, "market_hnx": market_hnx, "index": index,
-            "universe": universe, "danh_muc": dm.reset_index(drop=True), "lich": lich, "pham_vi": pham_vi}
+    toan_bo = {"stock": stock, "market": market, "market_hnx": market_hnx, "market_upcom": market_upcom,
+               "index": index, "universe": universe, "danh_muc": dm.reset_index(drop=True), "lich": lich,
+               "pham_vi": config.MA_TOAN_BO}
+    return loc_theo_pham_vi(toan_bo, pham_vi)
+
+
+def loc_theo_pham_vi(toan_bo: dict, pham_vi: str) -> dict:
+    """Tách dữ liệu của một phạm vi từ dữ liệu toàn thị trường đã đọc (không đọc lại CSDL):
+    - "TOAN_BO"   : toàn bộ cổ phiếu HOSE + HNX + UPCoM (phạm vi của sản phẩm)
+    - "VN30"      : 30 mã VN30 (phạm vi V1-H3 đã đăng ký trước)
+    - "NGOAI_VN30": HOSE + HNX trừ VN30 (H4 đã đăng ký trước, không gồm UPCoM)
+    - "UPCOM"     : các mã UPCoM (H5 đã đăng ký trước)"""
+    if pham_vi == config.MA_TOAN_BO or toan_bo["danh_muc"].empty:
+        return toan_bo
+    dm = toan_bo["danh_muc"]
+    if pham_vi == "VN30":
+        dm = dm[dm["la_vn30"]]
+    elif pham_vi == "NGOAI_VN30":
+        dm = dm[~dm["la_vn30"] & dm["board"].isin(config.SAN_KIEM_DINH_H4)]
+    elif pham_vi == "UPCOM":
+        dm = dm[dm["board"] == "UPCOM"]
+    else:
+        raise ValueError(f"Phạm vi không hợp lệ: {pham_vi}")
+    kq = dict(toan_bo)
+    kq["danh_muc"] = dm.reset_index(drop=True)
+    kq["stock"] = toan_bo["stock"][toan_bo["stock"]["symbol"].isin(dm["symbol"])]
+    kq["pham_vi"] = pham_vi
+    return kq
 
 
 def tinh_toan(du_lieu: dict, trong_so: dict, nguong_adtv: float = config.NGUONG_ADTV_TOI_THIEU) -> dict:
@@ -62,4 +83,4 @@ def tinh_toan(du_lieu: dict, trong_so: dict, nguong_adtv: float = config.NGUONG_
     nt = tinh_nhan_to(bang)
     kq = tinh_diem(nt, trong_so, nguong_adtv)
     chi_so = du_lieu["index"].set_index("trading_date")["close"]
-    return {"bang": bang, "nt": nt, "kq": kq, "chi_so": chi_so}
+    return {"bang": bang, "nt": nt, "kq": kq, "chi_so": chi_so, "nguong_adtv": nguong_adtv}

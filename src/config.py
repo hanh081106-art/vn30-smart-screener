@@ -19,7 +19,8 @@ TIMEOUT_GIAY = 30
 # --- Phạm vi dữ liệu ---
 CHI_SO_MAC_DINH = "VN30"                 # rổ dùng cho H1 (sổ lệnh từng giây) và các kiểm định V1-H3 đã đăng ký
 SAN_MAC_DINH = "HOSE"                    # sàn dùng làm thị trường tham chiếu (VNINDEX)
-SAN_PHAN_TICH = ("HOSE", "HNX")          # phạm vi sản phẩm: toàn bộ cổ phiếu phổ thông 2 sàn
+SAN_PHAN_TICH = ("HOSE", "HNX", "UPCOM")  # phạm vi sản phẩm: toàn bộ cổ phiếu phổ thông 3 sàn
+SAN_KIEM_DINH_H4 = ("HOSE", "HNX")       # phạm vi H4 ĐÃ ĐĂNG KÝ TRƯỚC (không gồm UPCoM) - không đổi
 # Nhóm chỉ số dùng làm bộ lọc trên web (thành phần lấy từ securitiesByBoard?index=...). Mỗi nhóm có khoảng số mã
 # hợp lệ: nếu API bỏ qua tham số index và trả cả sàn thì số mã vượt khoảng -> loại, không lưu nhầm.
 NHOM_CHI_SO = {
@@ -29,8 +30,8 @@ NHOM_CHI_SO = {
     "VNSML": ("VN Smallcap · vốn hóa nhỏ", 30, 300),
     "HNX30": ("HNX30 · 30 mã lớn nhất HNX", 20, 40),
 }
-MA_TOAN_BO = "TOAN_BO"                   # mã nhóm trong bảng universe cho toàn bộ HOSE + HNX
-BIEN_DO = {"HOSE": 0.07, "HNX": 0.10}   # biên độ dao động giá theo sàn
+MA_TOAN_BO = "TOAN_BO"                   # mã nhóm trong bảng universe cho toàn bộ HOSE + HNX + UPCoM
+BIEN_DO = {"HOSE": 0.07, "HNX": 0.10, "UPCOM": 0.15}   # biên độ dao động giá theo sàn
 NGAY_BAT_DAU_LICH_SU = "2025/05/01"      # khoảng 18 tháng lịch sử cho backtest
 SO_NGAY_MOI_LAN_GOI = 140                # mỗi lần gọi <= 140 ngày lịch (<= 100 phiên = 1 trang 100 dòng)
 SO_NGAY_LAY_LAI = 7                      # khi cập nhật hằng ngày, lấy lại 7 ngày gần nhất phòng dữ liệu đến muộn/sửa đổi

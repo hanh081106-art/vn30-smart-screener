@@ -36,6 +36,7 @@ class DichVuNen:
         self.api_key, self.api_secret, self.client_id = api_key, api_secret, client_id
         self.cap_nhat = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "phien_moi_nhat": None}
         self.stream = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "so_lan_ket_noi_lai": 0}
+        self.chi_so = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None}
         self.bo_ghi = None
         self.so_lan_cap_nhat_xong = 0          # giao diện dùng để biết khi nào cần tải lại dữ liệu
         self._dung = threading.Event()
@@ -43,7 +44,7 @@ class DichVuNen:
 
     # ---------- khởi động ----------
     def bat_dau(self):
-        for ham in (self._vong_cap_nhat, self._vong_stream):
+        for ham in (self._vong_cap_nhat, self._vong_stream, self._vong_chi_so):
             t = threading.Thread(target=ham, daemon=True)
             t.start()
             self._luong.append(t)
@@ -119,6 +120,45 @@ class DichVuNen:
                 self.chay_cap_nhat_mot_lan()
                 da_chay_lan_dau = True
             self._dung.wait(1800)
+
+    # ---------- 3. Bảng chỉ số (REST, mỗi 60 giây trong phiên) ----------
+    def _vong_chi_so(self):
+        """Nến ngày + nến 1 phút của VNINDEX, VN30, HNX30, VNXALL, HNX-Index, UPCoM-Index. Trong giờ giao dịch gọi lại
+        mỗi 60 giây (6 yêu cầu/phút); ngoài giờ cập nhật mỗi 15 phút để có trạng thái cuối phiên."""
+        from datetime import timedelta
+        from src.data.chi_so import cap_nhat_chi_so
+        from src.data.intraday import ket_noi_intraday
+        lan = 0
+        while not self._dung.is_set():
+            bay_gio = gio_vn()
+            trong_phien = bay_gio.weekday() < 5 and dtime(9, 0) <= bay_gio.time() <= dtime(15, 10)
+            if bay_gio.weekday() < 5 and bay_gio.time() >= dtime(9, 0):
+                ngay_phut = bay_gio.strftime("%Y-%m-%d")
+            else:
+                d = bay_gio.date() - timedelta(days=1)
+                while d.weekday() >= 5:
+                    d -= timedelta(days=1)
+                ngay_phut = d.isoformat()
+            tu = (datetime.strptime(ngay_phut, "%Y-%m-%d") - timedelta(days=30)).strftime("%Y-%m-%d")
+            try:
+                client = SSIClient(self.api_key, self.api_secret)
+                conn = ket_noi_intraday()
+                try:
+                    kq = cap_nhat_chi_so(client, conn, ngay_phut, tu, ngay_phut, lay_ngay=(lan % 10 == 0))
+                    # ngày nghỉ lễ: không có nến phút hôm nay -> lấy phiên gần nhất có dữ liệu
+                    if not trong_phien and all(str(v) == "0 nến phút" or "không" in str(v) for v in kq.values()):
+                        moi = self.cap_nhat.get("phien_moi_nhat")
+                        if moi and moi != ngay_phut:
+                            kq = cap_nhat_chi_so(client, conn, moi, tu, moi, lay_ngay=False)
+                finally:
+                    conn.close()
+                self.chi_so.update(trang_thai="đã cập nhật", luc=gio_vn(),
+                                   thong_bao=" · ".join(f"{k}: {v}" for k, v in kq.items()))
+            except Exception as e:
+                log.warning("Bảng chỉ số lỗi: %s", e)
+                self.chi_so.update(trang_thai="lỗi", luc=gio_vn(), thong_bao=str(e)[:200])
+            lan += 1
+            self._dung.wait(60 if trong_phien else 900)
 
     # ---------- 2. WebSocket ----------
     def _vong_stream(self):

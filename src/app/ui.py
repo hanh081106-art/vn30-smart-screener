@@ -18,6 +18,13 @@ CSS = f"""
 #MainMenu, footer {{visibility: hidden;}}
 .block-container {{padding-top: 2.6rem; padding-bottom: 1rem; max-width: 1680px;}}
 /* Thanh điều hướng tự dựng (radio ngang trình bày như tab) */
+/* Thanh trạng thái + điều hướng luôn nằm ở đầu màn hình khi cuộn (như thanh menu của các trang chứng khoán) */
+.st-key-thanh_dieu_huong {{position: sticky; top: 3.75rem; z-index: 990; background: #0e1117;
+    padding-top: 4px; box-shadow: 0 6px 10px -8px rgba(0,0,0,.8);}}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(> div > .st-key-thanh_dieu_huong),
+div[data-testid="stLayoutWrapper"]:has(> .st-key-thanh_dieu_huong) {{position: sticky; top: 3.75rem; z-index: 990;}}
+.chu-giai {{font-size: 12.5px; color: #cbd5e1; background: #151922; border: 1px solid #232937; border-radius: 6px;
+    padding: 7px 12px; margin: 2px 0 8px 0; line-height: 1.6;}}
 .st-key-thanh_dieu_huong div[role="radiogroup"] {{gap: 0 !important; border-bottom: 1px solid #232937; flex-wrap: wrap;}}
 .st-key-thanh_dieu_huong label {{padding: 8px 16px !important; margin: 0 !important; border-bottom: 2px solid transparent;
   cursor: pointer; color: #9aa3b5;}}
@@ -40,6 +47,14 @@ h2 {{font-size: 1.35rem !important; margin-bottom: .2rem !important;}}
 .kpi .gt {{font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px;}}
 .kpi .phu-de {{font-size: 12.5px; font-variant-numeric: tabular-nums; margin-top: 2px;}}
 .the {{background: #151922; border: 1px solid #232937; border-radius: 6px; padding: 12px 16px; margin-bottom: 10px;}}
+/* Streamlit làm mờ phần đang được vẽ lại (mỗi 3 giây với bảng giá) -> nhìn chập chờn. Tắt hiệu ứng mờ để bảng giá
+   và biểu đồ cập nhật liền mạch như bảng điện. */
+.stale-element, [data-stale="true"], .element-container[data-stale="true"],
+div[data-testid="stElementContainer"][data-stale="true"] {{opacity: 1 !important; transition: none !important;}}
+.the-cs {{padding: 2px 2px 0 2px;}}
+.cs-ten {{font-size: 12px; color: {CHU_PHU}; letter-spacing: .04em; font-weight: 600;}}
+.cs-diem {{font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25;}}
+.cs-chan {{font-size: 11.5px; font-variant-numeric: tabular-nums; color: #cbd5e1; margin-top: -6px; margin-bottom: 6px;}}
 .the .tieu-de {{font-size: 12px; color: {CHU_PHU}; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px;}}
 .nhan-trang-thai {{display: inline-block; padding: 2px 10px; border-radius: 4px; font-size: 12.5px; font-weight: 600;}}
 .nhan-trang-thai.tang {{background: rgba(34,197,94,.14);}} .nhan-trang-thai.giam {{background: rgba(239,68,68,.14);}}

@@ -192,3 +192,20 @@ def test_hang_trong_nganh():
     r = them_hang_nganh(bx, pd.Series({"A": "Ngân hàng", "B": "Ngân hàng", "C": "Thép", "D": "Thép"}))
     assert r.loc["A", "hang_nganh"] == 1 and r.loc["B", "hang_nganh"] == 2 and r.loc["C", "hang_nganh"] == 1
     assert r.loc["C", "so_ma_nganh"] == 1 and pd.isna(r.loc["D", "hang_nganh"])
+
+
+def test_adtv_tinh_ca_phien_khong_giao_dich():
+    """Mã khớp 16/20 phiên, mỗi phiên 12 tỷ: ADTV đúng = 16*12/20 = 9,6 tỷ (< ngưỡng 10 tỷ), không phải 12 tỷ."""
+    import numpy as np
+    import pandas as pd
+    from src.finance.factors import tinh_nhan_to
+    lich = pd.date_range("2026-01-01", periods=30, freq="B").strftime("%Y-%m-%d")
+    close = pd.DataFrame({"AAA": 10000.0}, index=lich)
+    value = pd.DataFrame({"AAA": 12e9}, index=lich)
+    nghi = lich[[12, 15, 18, 21]]                        # 4 phiên không có dòng dữ liệu trong 20 phiên cuối
+    close.loc[nghi] = np.nan
+    value.loc[nghi] = np.nan
+    rong = pd.DataFrame({"AAA": 0.0}, index=lich)
+    nt = tinh_nhan_to({"close": close, "value": value, "buy_vol": rong + 1, "sell_vol": rong + 1, "fnet": rong,
+                       "room": rong})
+    assert abs(nt["_adtv"]["AAA"].iloc[-1] - 9.6e9) < 1

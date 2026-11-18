@@ -1,4 +1,4 @@
-"""CHẠY TRONG GIỜ GIAO DỊCH: ghi dữ liệu WebSocket toàn sàn HOSE + HNX (nến phút, sổ lệnh, room ngoại);
+"""CHẠY TRONG GIỜ GIAO DỊCH: ghi dữ liệu WebSocket toàn sàn HOSE + HNX + UPCoM (nến phút, sổ lệnh, room ngoại);
 riêng rổ VN30 lưu thêm sổ lệnh từng giây và từng lệnh khớp (phục vụ kiểm định H1).
 
 Cách chạy (trước hoặc trong phiên, ví dụ 8h50):

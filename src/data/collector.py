@@ -86,7 +86,7 @@ def lay_danh_sach_ma(client, conn, index_code: str = config.CHI_SO_MAC_DINH) -> 
 def lay_cac_nhom_chi_so(client, conn, ma_hop_le: list = None) -> dict:
     """Thành phần các nhóm chỉ số trong config.NHOM_CHI_SO (trừ VN30 đã lấy riêng), dùng làm bộ lọc trên web.
     Nhóm nào lỗi hoặc số mã ngoài khoảng hợp lệ thì bỏ qua (dùng bản đã lưu nếu có) và ghi log; không dừng chương trình.
-    Kiểm tra thêm: ≥ 90% số mã phải thuộc danh sách HOSE + HNX đã tải (tránh nhận nhầm danh sách khác)."""
+    Kiểm tra thêm: ≥ 90% số mã phải thuộc danh sách toàn thị trường đã tải (tránh nhận nhầm danh sách khác)."""
     ket_qua = {}
     hop_le = set(ma_hop_le or [])
     for ma_nhom, (_, it_nhat, nhieu_nhat) in config.NHOM_CHI_SO.items():
@@ -106,7 +106,7 @@ def lay_cac_nhom_chi_so(client, conn, ma_hop_le: list = None) -> dict:
             log.info("Nhóm %s: %d mã", ma_nhom, len(cac_ma))
             ket_qua[ma_nhom] = cac_ma
         else:
-            log.warning("Nhóm %s: nhận %d mã (khớp danh sách 2 sàn %.0f%%) -> không hợp lệ, bỏ qua",
+            log.warning("Nhóm %s: nhận %d mã (khớp danh sách toàn thị trường %.0f%%) -> không hợp lệ, bỏ qua",
                         ma_nhom, len(cac_ma), ty_le_khop * 100)
             da_luu = storage.doc_danh_sach_ma(conn, ma_nhom)
             if da_luu:
@@ -127,18 +127,26 @@ def thu_thap_chi_so(client, conn, tu: date, den: date,
 
 
 def lay_danh_sach_toan_bo(client, conn) -> list:
-    """Toàn bộ cổ phiếu phổ thông (stockType = Stock, mã 3 ký tự) trên HOSE và HNX, kèm tên, ngành ICB, sàn."""
+    """Toàn bộ cổ phiếu phổ thông (stockType = Stock, mã 3 ký tự) trên HOSE, HNX và UPCoM, kèm tên, ngành ICB, sàn.
+    Sàn nào lỗi thì bỏ qua sàn đó (ghi log), không làm mất các sàn khác."""
     thong_tin = {}
     for san in config.SAN_PHAN_TICH:
-        for d in client.securities_by_board(san):
+        try:
+            ds = client.securities_by_board(san)
+        except SSIBlockedError:
+            raise
+        except SSIAPIError as e:
+            log.warning("Không lấy được danh sách sàn %s: %s", san, e)
+            continue
+        for d in ds:
             ma = (d.get("symbol") or "").strip().upper()
             if len(ma) == 3 and d.get("stockType") == "Stock":
                 thong_tin[ma] = {**d, "board": san}
     if len(thong_tin) < 100:
-        raise SSIAPIError(f"Danh sách HOSE + HNX chỉ có {len(thong_tin)} mã - dừng lại để kiểm tra.")
+        raise SSIAPIError(f"Danh sách toàn thị trường chỉ có {len(thong_tin)} mã - dừng lại để kiểm tra.")
     cac_ma = sorted(thong_tin)
     storage.luu_danh_sach_ma(conn, config.MA_TOAN_BO, cac_ma, thong_tin)
-    log.info("Toàn bộ HOSE + HNX: %d cổ phiếu (%s)", len(cac_ma),
+    log.info("Toàn thị trường: %d cổ phiếu (%s)", len(cac_ma),
              ", ".join(f"{s_}: {sum(1 for v in thong_tin.values() if v['board'] == s_)}" for s_ in config.SAN_PHAN_TICH))
     storage.ghi_nhat_ky(conn, "danh_sach_toan_bo", len(cac_ma), "OK")
     return cac_ma
@@ -176,6 +184,35 @@ def thu_thap_gia(client, conn, cac_ma: list, tu: date, den: date, tu_ma_moi: dat
             log.error("[%d/%d] %s: LỖI %s", i, len(cac_ma), ma, e)
             storage.ghi_nhat_ky(conn, f"gia_{ma}", so_dong, "LOI", str(e))
     return ket_qua
+
+
+def sua_lech_goc_dieu_chinh(client, conn, den: date, cac_ma: list = None) -> dict:
+    """Tải lại TOÀN BỘ lịch sử (từ NGAY_BAT_DAU_LICH_SU) cho các mã có giá lệch gốc điều chỉnh (xem
+    storage.ma_lech_goc_dieu_chinh) để cả chuỗi theo cùng một gốc. Chỉ xóa dữ liệu cũ của mã SAU KHI tải lại thành
+    công; mã lỗi giữ nguyên dữ liệu cũ và được báo lại ở lần chạy sau."""
+    lech = storage.ma_lech_goc_dieu_chinh(conn, cac_ma)
+    if not lech:
+        return {}
+    log.warning("%d mã có giá lệch gốc điều chỉnh (sự kiện quyền sau lần tải trước): %s", len(lech),
+                ", ".join(f"{m} ({d})" for m, d in list(lech.items())[:20]))
+    tu = doc_ngay(config.NGAY_BAT_DAU_LICH_SU)
+    kq = {}
+    for ma in lech:
+        try:
+            dong = []
+            for a, b in chia_khoang_ngay(tu, den):
+                dong += lam_sach_danh_sach_gia(client.securities_summary(ngay_api(a), ngay_api(b), symbol=ma))
+            if not dong:
+                continue
+            conn.execute("DELETE FROM stock_daily WHERE symbol = ?", [ma])
+            kq[ma] = storage.luu_gia(conn, dong)
+            storage.ghi_nhat_ky(conn, f"dieu_chinh_{ma}", kq[ma], "OK", f"tải lại toàn bộ, lệch từ {lech[ma]}")
+            log.info("%s: đã tải lại %d dòng theo gốc điều chỉnh mới", ma, kq[ma])
+        except SSIBlockedError:
+            raise
+        except SSIAPIError as e:
+            log.error("%s: không tải lại được (%s) - giữ dữ liệu cũ, sẽ thử lại lần sau", ma, e)
+    return kq
 
 
 def thu_thap_thi_truong(client, conn, tu: date, den: date,
@@ -217,7 +254,7 @@ def _lay_truong(d: dict, *goi_y):
 
 def thu_thap_master(client, conn, cac_ma: list) -> int:
     """Giá tham chiếu/trần/sàn chính thức (masterdata). KHÔNG bắt buộc: lỗi thì bảng giá dùng
-    giá trần/sàn tự tính (HOSE ±7%, HNX ±10%, ghi chú rõ trên web)."""
+    giá trần/sàn tự tính (HOSE ±7%, HNX ±10%, UPCoM ±15%, ghi chú rõ trên web)."""
     from src.data.cleaning import chuan_hoa_ngay, sang_so
     dong, tho = [], []
     for san in config.SAN_PHAN_TICH:
@@ -264,10 +301,11 @@ def cap_nhat_tang_dan(client, conn, tien_do=None) -> dict:
     try:
         cac_ma = lay_danh_sach_toan_bo(client, conn)
     except SSIAPIError as e:                      # không lấy được danh sách 2 sàn: dùng danh sách đã lưu
-        log.warning("Không làm mới được danh sách HOSE + HNX: %s", e)
+        log.warning("Không làm mới được danh sách toàn thị trường: %s", e)
         cac_ma = storage.doc_danh_sach_ma(conn, config.MA_TOAN_BO) or vn30
     lay_cac_nhom_chi_so(client, conn, cac_ma)
     thu_thap_gia(client, conn, cac_ma, tu, den, tu_ma_moi=doc_ngay(config.NGAY_BAT_DAU_LICH_SU), tien_do=tien_do)
+    sua_lech_goc_dieu_chinh(client, conn, den)          # sự kiện quyền mới -> tải lại cả chuỗi cho cùng gốc
     for san in config.SAN_PHAN_TICH:
         thu_thap_thi_truong(client, conn, tu, den, board=san, lay_lai_tu=tu)
     thu_thap_master(client, conn, cac_ma)

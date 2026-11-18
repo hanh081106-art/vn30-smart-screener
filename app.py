@@ -1,7 +1,7 @@
-"""Smart Screener HOSE + HNX - giao diện web (Streamlit).
+"""Smart Screener HOSE + HNX + UPCoM - giao diện web (Streamlit).
 
 Chạy:  streamlit run app.py      (hoặc bấm đúp CHAY_WEB.bat)
-- Phạm vi sản phẩm: toàn bộ cổ phiếu phổ thông HOSE + HNX; mọi trang dùng chung bộ lọc sàn / ngành / VN30 /
+- Phạm vi sản phẩm: toàn bộ cổ phiếu phổ thông HOSE + HNX + UPCoM; mọi trang dùng chung bộ lọc sàn / ngành / VN30 /
   danh mục theo dõi và liên kết sang trang Cổ phiếu.
 - Phần TRONG PHIÊN (bảng giá, biểu đồ phút, sổ lệnh) tự làm mới vài giây một lần từ dữ liệu WebSocket.
 - Phần mô hình NGÀY (bộ lọc, rủi ro, kiểm chứng) cập nhật sau mỗi phiên, vì được định nghĩa trên giá đóng cửa.
@@ -24,8 +24,13 @@ from src.analytics import kiem_dinh as kd
 from src.analytics.data_quality import bao_cao_chat_luong
 from src.analytics.market_state import nhan_dinh
 from src.analytics.pipeline import doc_du_lieu, tinh_toan
+import contextlib
+
 from src.app import auth
+from src.app import bo_nho
 from src.app import ui
+
+bo_nho.THU_MUC_DIA = config.THU_MUC_DATA
 from src.app.services import DichVuNen, gio_vn, trong_gio_giao_dich
 from src.data import storage
 from src.data.intraday import DB_INTRADAY, dung_bang_phut_tu_du_lieu_cu, ket_noi_intraday
@@ -33,7 +38,7 @@ from src.finance import realtime as rt
 from src.finance.factors import NHAN_TO, TEN_NHAN_TO
 from src.finance.scoring import bang_xep_hang, giai_thich, them_hang_nganh
 
-st.set_page_config(page_title="Smart Screener HOSE + HNX", page_icon="📊", layout="wide",
+st.set_page_config(page_title="Smart Screener · HOSE · HNX · UPCoM", page_icon="📊", layout="wide",
                    initial_sidebar_state="collapsed")
 load_dotenv()
 st.markdown(ui.CSS, unsafe_allow_html=True)
@@ -88,6 +93,58 @@ def thoi_gian_file(p):
     return os.path.getmtime(p) if os.path.exists(p) else 0
 
 
+@st.cache_resource
+def _phien_ban_on_dinh():
+    return {"gia_tri": None, "mtime": None}
+
+
+def dau_van_tay_du_lieu():
+    """Dấu vân tay NỘI DUNG dữ liệu ngày (số dòng, phiên mới nhất, tổng giá đóng cửa và khối lượng, số mã). Ghi đè dòng
+    cũ bằng đúng số liệu cũ (luồng cập nhật lấy lại 7 ngày gần nhất) không đổi dấu vân tay -> không phải tính lại."""
+    import sqlite3
+    conn = sqlite3.connect(config.DB_PATH, timeout=30)
+    try:
+        a = conn.execute("SELECT COUNT(*), MAX(trading_date), ROUND(TOTAL(close)), ROUND(TOTAL(match_volume)) "
+                         "FROM stock_daily").fetchone()
+        b = conn.execute("SELECT COUNT(*) FROM universe").fetchone()
+    finally:
+        conn.close()
+    return f"{a[0]}|{a[1]}|{a[2]:.0f}|{a[3]:.0f}|{b[0]}"
+
+
+def phien_ban_du_lieu(dv):
+    """Phiên bản dữ liệu ngày dùng làm khóa bộ nhớ đệm. Trong lúc luồng nền đang ghi dữ liệu (tệp đổi liên tục) giữ
+    nguyên phiên bản cũ; khi lượt cập nhật XONG mới tính lại dấu vân tay nội dung. Nhờ vậy chuyển trang không phải tính
+    lại điểm và kiểm định, số liệu không đổi giữa chừng, và bật lại web dùng lại được kết quả đã lưu trên đĩa."""
+    h = _phien_ban_on_dinh()
+    dang_ghi = dv is not None and dv.cap_nhat.get("trang_thai") == "đang cập nhật"
+    mtime = thoi_gian_file(config.DB_PATH)
+    if h["gia_tri"] is None or (not dang_ghi and mtime != h["mtime"]):
+        h["gia_tri"], h["mtime"] = dau_van_tay_du_lieu(), mtime
+    return h["gia_tri"]
+
+
+def lam_nong_ket_qua(phien_ban):
+    """Tính sẵn (luồng nền) điểm và các kiểm định của phiên bản dữ liệu này, để bấm sang trang Bộ lọc / Rủi ro /
+    Kiểm chứng không phải chờ."""
+    bo_nho.lam_nong(phien_ban, [
+        (tinh, (phien_ban, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, TOAN_BO)),
+        (bang_chung, (phien_ban,)),
+        (bang_chung_pham_vi, (phien_ban, "NGOAI_VN30")),
+        (bang_chung_pham_vi, (phien_ban, "UPCOM")),
+        (bang_chung_pham_vi, (phien_ban, TOAN_BO)),
+    ])
+
+
+def cho_ket_qua(phien_ban, ten_trang):
+    """Nếu kết quả kiểm định của trang chưa tính xong, báo rõ cho người xem trong lúc chờ."""
+    can = [("bang_chung", (phien_ban,))] + [("bang_chung_pham_vi", (phien_ban, p)) for p in ("NGOAI_VN30", "UPCOM", TOAN_BO)]
+    if ten_trang in ("Rủi ro", "Kiểm chứng") and not all(bo_nho.da_co(t, *k) for t, k in can):
+        return st.spinner("Đang chạy kiểm định trên toàn thị trường cho dữ liệu mới nhất (chỉ lần đầu sau khi có dữ liệu "
+                          "mới, khoảng 1–2 phút; các lần sau mở ngay)…")
+    return contextlib.nullcontext()
+
+
 def bo_gio_nghi(fig):
     """Trục thời gian trong phiên: bỏ khoảng nghỉ trưa 11:30-13:00 và ngoài giờ, không vẽ đường nối giả."""
     fig.update_xaxes(rangebreaks=[dict(bounds=[11.5, 13], pattern="hour"), dict(bounds=[15, 9], pattern="hour")])
@@ -121,10 +178,57 @@ def dam_bao_co_du_lieu():
             st.error("Không tìm thấy dữ liệu (data/screener.db hoặc data_sample/screener.db). "
                      "Hãy chạy: python thu_thap_lich_su.py")
             st.stop()
+    ban_luu_phien = config.GOC / "data_sample" / "trong_phien.db.gz"
+    if not DB_INTRADAY.exists() and ban_luu_phien.exists():
+        # Máy chưa từng ghi dữ liệu trong phiên: dùng bản lưu dữ liệu SSI của phiên gần nhất (sổ lệnh cuối, nến phút, chỉ số)
+        import gzip
+        config.THU_MUC_DATA.mkdir(exist_ok=True)
+        with st.spinner("Lần chạy đầu: đang giải nén dữ liệu phiên gần nhất…"), gzip.open(ban_luu_phien, "rb") as f_in, \
+                open(DB_INTRADAY, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
 
 
-@st.cache_data(show_spinner="Đang đọc dữ liệu…")
-def tai_du_lieu(_mtime, pham_vi=TOAN_BO):
+@st.cache_resource(show_spinner=False)
+def nhap_so_lenh_cuoi_phien(mtime_tep):
+    """Sổ lệnh cuối phiên do máy chủ GitHub tự ghi mỗi ngày (data_sample/so_lenh_cuoi_phien.db.gz). Chỉ bổ sung mã/ngày
+    mà máy này CHƯA có (dữ liệu tự ghi trên máy luôn được ưu tiên). Trả về ngày của tệp."""
+    import gzip
+    import sqlite3
+    tep = config.GOC / "data_sample" / "so_lenh_cuoi_phien.db.gz"
+    if not tep.exists():
+        return None
+    tam = config.THU_MUC_DATA / "so_lenh_cuoi_phien_tam.db"
+    config.THU_MUC_DATA.mkdir(exist_ok=True)
+    with gzip.open(tep, "rb") as f_in, open(tam, "wb") as f_out:
+        shutil.copyfileobj(f_in, f_out)
+    conn = ket_noi_intraday(DB_INTRADAY)
+    try:
+        conn.execute(f"ATTACH DATABASE '{tam.as_posix()}' AS moi")
+        ngay = conn.execute("SELECT MAX(substr(trading_time, 1, 10)) FROM moi.quote_latest").fetchone()[0]
+        for bang in ("quote_latest", "room_latest"):
+            cot = ",".join(r[1] for r in conn.execute(f"PRAGMA moi.table_info({bang})"))
+            # bảng *_latest giữ 1 dòng/mã: chỉ thay khi bản trong tệp MỚI HƠN bản máy này đang có
+            conn.execute(f"INSERT OR REPLACE INTO main.{bang} ({cot}) SELECT {cot} FROM moi.{bang} AS m "
+                         f"WHERE NOT EXISTS (SELECT 1 FROM main.{bang} AS l WHERE l.symbol = m.symbol "
+                         f"AND l.trading_time >= m.trading_time)")
+        conn.commit()
+        conn.execute("DETACH DATABASE moi")
+    except sqlite3.Error:
+        ngay = None
+    finally:
+        conn.close()
+        tam.unlink(missing_ok=True)
+    return ngay
+
+
+# Các hàm nặng dùng st.cache_resource: trả về ĐÚNG đối tượng đã tính (cache_data sao chép toàn bộ dữ liệu ở MỖI lần gọi,
+# rất chậm với 1.500 mã x 387 phiên). Các trang chỉ đọc, không sửa các đối tượng này. Khóa là `phien_ban` (phiên bản dữ
+# liệu ổn định, xem phien_ban_du_lieu) nên chỉ tính lại khi có dữ liệu ngày mới.
+@bo_nho.nho(so_toi_da=8)
+def tai_du_lieu(phien_ban, pham_vi=TOAN_BO):
+    if pham_vi != TOAN_BO:                  # tách từ dữ liệu toàn thị trường đã đọc, không đọc lại CSDL
+        from src.analytics.pipeline import loc_theo_pham_vi
+        return loc_theo_pham_vi(tai_du_lieu(phien_ban, TOAN_BO), pham_vi)
     conn = storage.ket_noi()
     du = doc_du_lieu(conn, pham_vi)
     du["log"] = storage.doc_bang(conn, "collection_log").tail(60)
@@ -136,19 +240,19 @@ def tai_du_lieu(_mtime, pham_vi=TOAN_BO):
     return du
 
 
-@st.cache_data(show_spinner="Đang tính nhân tố và điểm…")
-def tinh(_mtime, trong_so_items, nguong_adtv, pham_vi=TOAN_BO):
-    return tinh_toan(tai_du_lieu(_mtime, pham_vi), dict(trong_so_items), nguong_adtv)
+@bo_nho.nho(so_toi_da=12)
+def tinh(phien_ban, trong_so_items, nguong_adtv, pham_vi=TOAN_BO):
+    return tinh_toan(tai_du_lieu(phien_ban, pham_vi), dict(trong_so_items), nguong_adtv)
 
 
 MAC_DINH = tuple(config.BO_TRONG_SO["Cân bằng"].items())
 
 
-@st.cache_data(show_spinner="Đang chạy kiểm chứng trên dữ liệu mới nhất…")
-def bang_chung(_mtime):
+@bo_nho.nho(so_toi_da=3, luu_dia=True)
+def bang_chung(phien_ban):
     """V1, H2, H3 - phạm vi VN30 như đã đăng ký trước."""
-    du = tai_du_lieu(_mtime, "VN30")
-    tt = tinh(_mtime, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, "VN30")
+    du = tai_du_lieu(phien_ban, "VN30")
+    tt = tinh(phien_ban, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, "VN30")
     lich, close = du["lich"], tt["bang"]["close"]
     ic_ky = bt.ic_tung_nhan_to(tt["nt"], tt["kq"]["mask"], close, lich)
     diem_h3, _ = kd.diem_thich_ung(tt["kq"]["z"], ic_ky, lich)
@@ -157,15 +261,15 @@ def bang_chung(_mtime):
             "h3": bt.chay_backtest(close, diem_h3, tt["chi_so"], lich), "ic_nhan_to": ic_ky}
 
 
-@st.cache_data(show_spinner="Đang kiểm chứng mô hình trên toàn thị trường…")
-def bang_chung_pham_vi(_mtime, pham_vi):
+@bo_nho.nho(so_toi_da=9, luu_dia=True)
+def bang_chung_pham_vi(phien_ban, pham_vi):
     """Áp NGUYÊN mô hình (trọng số Cân bằng, mọi tham số giữ nguyên) lên một phạm vi mã: TOAN_BO (toàn thị trường,
     đúng điểm số trang Bộ lọc hiển thị) hoặc NGOAI_VN30 (H4 đã lập kế hoạch trước). Điểm z tính trong chính phạm vi."""
-    du = tai_du_lieu(_mtime, pham_vi)
+    du = tai_du_lieu(phien_ban, pham_vi)
     so_ma = du["stock"]["symbol"].nunique()
     if so_ma < 50:
         return {"du_du_lieu": False, "so_ma": so_ma}
-    tt = tinh(_mtime, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, pham_vi)
+    tt = tinh(phien_ban, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, pham_vi)
     kq = ev.bang_chung_h4(tt["nt"], tt["kq"]["diem"], tt["bang"]["close"], du["lich"], so_ma)
     if kq.get("du_du_lieu") and pham_vi == TOAN_BO:
         kq["ic_nhan_to"] = bt.ic_tung_nhan_to(tt["nt"], tt["kq"]["mask"], tt["bang"]["close"], du["lich"])
@@ -179,6 +283,11 @@ def bang_chung_h4(_mtime):
 
 def bang_chung_toan_bo(_mtime):
     return bang_chung_pham_vi(_mtime, TOAN_BO)
+
+
+def bang_chung_upcom(_mtime):
+    """H5 (đăng ký trước 17/11/2026, docs/ke_hoach_kiem_dinh_H5_UPCOM.md): mô hình trên riêng các mã UPCoM."""
+    return bang_chung_pham_vi(_mtime, "UPCOM")
 
 
 @st.cache_data(ttl=600, show_spinner="Đang kiểm định H1 trên dữ liệu sổ lệnh VN30…")
@@ -245,11 +354,19 @@ def nguong_obi(_khoa):
 
 
 def tham_chieu_va_tran_san(du, ngay):
-    """Giá tham chiếu: masterdata của SSI nếu có, ngược lại giá đóng cửa phiên trước (ghi chú '≈')."""
+    """Giá tham chiếu: masterdata của SSI nếu có; nếu không thì tự tính theo quy chế từng sàn (ghi chú '≈'):
+    HOSE, HNX: giá đóng cửa phiên trước. UPCoM: giá BÌNH QUÂN GIA QUYỀN khớp lệnh phiên trước, làm tròn bước giá 100 đ."""
     s = du["stock"]
-    ref = s[s["trading_date"] < ngay].sort_values("trading_date").groupby("symbol")["close"].last()
+    truoc = s[s["trading_date"] < ngay].sort_values("trading_date").groupby("symbol").last()
+    ref = truoc["close"].copy() if not truoc.empty else pd.Series(dtype=float)
+    upcom = set(du["danh_muc"].loc[du["danh_muc"]["board"] == "UPCOM", "symbol"])
+    if upcom and "average" in truoc:
+        tb = truoc.loc[truoc.index.isin(upcom), "average"].dropna()
+        tb = (tb / 100).round() * 100
+        ref.loc[tb.index] = tb.where(tb > 0, ref.loc[tb.index])
     m = du["master"]
-    nguon = "tính từ giá đóng cửa phiên trước, trần/sàn theo biên độ và bước giá của sàn (≈)"
+    nguon = ("tính theo quy chế sàn (HOSE/HNX: đóng cửa phiên trước; UPCoM: bình quân phiên trước), trần/sàn theo "
+             "biên độ và bước giá của sàn (≈)")
     tran_san = pd.DataFrame(columns=["ceil", "floor"])
     if not m.empty:
         mm = m[m["trading_date"] == ngay].set_index("symbol")
@@ -275,6 +392,7 @@ def la_hom_nay(ngay):
 def khoi_tao_phien():
     ss = st.session_state
     ss.setdefault("nguoi_dung", None)
+    ss.setdefault("da_vao", False)              # đã chọn Khách / Đăng nhập / Đăng ký ở màn hình chào chưa
     ss.setdefault("cai_dat", {"bo_trong_so": "Cân bằng", "tuy_chinh": dict(config.BO_TRONG_SO["Cân bằng"]),
                               "theo_doi": [], "nguong_adtv_ty": config.NGUONG_ADTV_TOI_THIEU / 1e9})
     ss.setdefault("loc", {"san": "Tất cả", "nganh": [], "nhom": "Toàn thị trường", "thanh_khoan": "Mọi mức", "theo_doi": False})
@@ -297,7 +415,7 @@ def trong_so_hien_tai():
 
 def bo_loc_pham_vi(dm: pd.DataFrame, khoa: str) -> pd.DataFrame:
     """Bộ lọc dùng chung cho mọi trang (giá trị được giữ khi chuyển trang): sàn, ngành, nhóm chỉ số, thanh khoản,
-    và mã đang theo dõi. Mặc định là TOÀN THỊ TRƯỜNG (mọi cổ phiếu HOSE + HNX)."""
+    và mã đang theo dõi. Mặc định là TOÀN THỊ TRƯỜNG (mọi cổ phiếu HOSE + HNX + UPCoM)."""
     loc = st.session_state["loc"]
     c = st.columns([1, 2.6, 2.2, 1.8, 1.4])
     ds_san = ["Tất cả", *config.SAN_PHAN_TICH]
@@ -373,28 +491,149 @@ def thanh_trang_thai(du, dv):
         if dv.so_lan_cap_nhat_xong != st.session_state["lan_cap_nhat_da_thay"]:
             st.session_state["lan_cap_nhat_da_thay"] = dv.so_lan_cap_nhat_xong
             st.rerun()
-    html_md(f'<div class="thanh-tren"><div><b>SMART SCREENER</b> &nbsp;·&nbsp; HOSE + HNX · {so_ma} cổ phiếu '
+    html_md(f'<div class="thanh-tren"><div><b>SMART SCREENER</b> &nbsp;·&nbsp; HOSE · HNX · UPCoM · {so_ma} cổ phiếu '
             f'&nbsp;·&nbsp; nguồn SSI FastConnect</div><div><span class="cham" style="background:{mau}"></span>'
             f'<b>{chu}</b> &nbsp;·&nbsp; {chi_tiet} &nbsp;·&nbsp; {gio} (giờ VN)</div></div>')
 
 
 # ======================= Trang: Tổng quan =======================
-def kpi_san(m, ten_chi_so):
+# ======================= Bảng chỉ số (kiểu bảng điện) =======================
+@st.cache_data(ttl=10, show_spinner=False)
+def doc_chi_so(_khoa):
+    from src.data.chi_so import doc_bang_chi_so
+    if not DB_INTRADAY.exists():
+        return {}
+    conn = ket_noi_intraday(DB_INTRADAY)
+    try:
+        return doc_bang_chi_so(conn)
+    finally:
+        conn.close()
+
+
+def dem_tang_giam(du, ten, san, ngay):
+    """Số mã tăng / đứng / giảm của phiên `ngay`. Ưu tiên số chính thức của sàn (indexSummary); nếu chưa có thì đếm từ
+    cổ phiếu phổ thông trong dữ liệu (giá cuối so với tham chiếu). HNX30 chưa có danh sách thành phần -> không đếm."""
+    if san:
+        m = du.get({"HOSE": "market", "HNX": "market_hnx", "UPCOM": "market_upcom"}[san], pd.DataFrame())
+        r = m[m["trading_date"] == ngay] if not m.empty else m
+        if not r.empty and pd.notna(r.iloc[-1]["advances"]) and \
+                (r.iloc[-1][["advances", "declines", "unchanged"]].fillna(0).sum() > 0):   # HNX: SSI trả toàn 0
+            r = r.iloc[-1]
+            return int(r["advances"]), int(r["unchanged"]), int(r["declines"]), "sàn"
+    dm = du["danh_muc"]
+    chon = {"VNINDEX": dm["board"] == "HOSE", "HNXINDEX": dm["board"] == "HNX", "UPCOM": dm["board"] == "UPCOM",
+            "VN30": dm["la_vn30"], "VNXALL": dm["board"].isin(["HOSE", "HNX"])}.get(ten)
+    if chon is None:
+        return None
+    cac_ma = set(dm.loc[chon, "symbol"])
+    s = du["stock"]
+    hom = s[(s["trading_date"] == ngay) & s["symbol"].isin(cac_ma)].set_index("symbol")["close"]
+    if hom.empty:
+        tp = trong_phien_moi_nhat(thoi_gian_file(DB_INTRADAY)) if DB_INTRADAY.exists() else None
+        if not tp or tp["ngay"] != ngay or tp["nen_cuoi"].empty:
+            return None
+        nc = tp["nen_cuoi"]
+        hom = nc[nc["symbol"].isin(cac_ma)].set_index("symbol")["close"]
+    ref, _, _ = tham_chieu_va_tran_san(du, ngay)
+    d = (hom - ref.reindex(hom.index)).dropna()
+    return int((d > 0).sum()), int((d == 0).sum()), int((d < 0).sum()), "đếm"
+
+
+@st.fragment(run_every=15)
+def khu_bang_chi_so(du):
+    from src.data.chi_so import CHI_SO, tom_tat_chi_so
+    bang_cs = doc_chi_so(thoi_gian_file(DB_INTRADAY))
+    if not bang_cs or all(v["ngay"].empty and v["phut"].empty for v in bang_cs.values()):
+        html_md('<div class="the ghi-chu">Bảng chỉ số chưa có dữ liệu: web tự lấy từ SSI sau khi mở (cần key SSI), '
+                'hoặc chạy <code>python bo_sung_nen_phut.py</code>.</div>')
+        return
+    cot = st.columns(len(CHI_SO))
+    for (ten, san, _), c in zip(CHI_SO, cot):
+        v = bang_cs.get(ten, {"ngay": pd.DataFrame(), "phut": pd.DataFrame()})
+        t = tom_tat_chi_so(v["ngay"], v["phut"])
+        with c:
+            if not t:
+                html_md(f'<div class="the-cs"><b>{ten}</b><div class="phu">chưa có dữ liệu từ SSI</div></div>')
+                continue
+            lop = ui.lop_dau(t["doi"])
+            html_md(f'<div class="the-cs"><div class="cs-ten">{ten}</div>'
+                    f'<div class="cs-diem {lop}">{t["diem"]:,.2f}</div>'
+                    f'<div class="{lop}" style="font-size:12.5px">{t["doi"]:+,.2f} ({t["doi_pct"]:+.2f}%)</div></div>'
+                    if pd.notna(t["doi"]) else
+                    f'<div class="the-cs"><div class="cs-ten">{ten}</div><div class="cs-diem">{t["diem"]:,.2f}</div></div>')
+            p = v["phut"]
+            if not p.empty:
+                mau = ui.TANG if (t["doi"] or 0) >= 0 else ui.GIAM
+                fig = go.Figure(go.Scatter(x=p["ts"], y=p["close"], mode="lines", line=dict(color=mau, width=1.4),
+                                           hovertemplate="%{x|%H:%M}: %{y:,.2f}<extra></extra>"))
+                if pd.notna(t["tham_chieu"]):
+                    fig.add_hline(y=t["tham_chieu"], line_dash="dot", line_color="#eab308", line_width=1)
+                bo_gio_nghi(fig)
+                fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                                  margin=dict(l=0, r=0, t=2, b=0), height=95, showlegend=False, hovermode="x")
+                fig.update_xaxes(visible=False)
+                fig.update_yaxes(visible=False)
+                try:
+                    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False, "staticPlot": False})
+                except TypeError:
+                    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+            dem = dem_tang_giam(du, ten, san, t["ngay"])
+            kl = f'{t["kl"] / 1e6:,.1f} tr CP' if pd.notna(t["kl"]) else "—"
+            gt = f'{t["gt"] / 1e9:,.0f} tỷ' if pd.notna(t["gt"]) else "—"
+            dong_dem = (f'<span class="tang">↑{dem[0]}</span> <span class="tc">–{dem[1]}</span> '
+                        f'<span class="giam">↓{dem[2]}</span>' if dem else '<span class="phu">—</span>')
+            html_md(f'<div class="cs-chan">{kl} · {gt}<br>{dong_dem}<span class="phu"> · {t["ngay"][5:]}'
+                    f'{" " + t["cuoi_phut"] if t["cuoi_phut"] else ""}</span></div>')
+    st.caption("Chỉ số: nến ngày và nến 1 phút từ SSI (REST), trong giờ giao dịch tự lấy lại mỗi 60 giây (trễ tối đa ~1 phút); "
+               "đường chấm vàng là tham chiếu (đóng cửa phiên trước). Số mã tăng/đứng/giảm: số chính thức của sàn nếu có, "
+               "nếu không thì đếm trên cổ phiếu phổ thông trong dữ liệu; HNX30 chưa có danh sách thành phần nên không đếm.")
+
+
+def dem_tu_co_phieu(du, san, ngay):
+    """Đếm tăng/giảm/đứng, trần/sàn của cổ phiếu phổ thông một sàn trong phiên `ngay` từ dữ liệu ngày (giá đóng cửa so với
+    tham chiếu theo quy chế sàn). Dùng khi SSI không trả số thống kê của sàn (vd HNX trả 0 cho mọi trường)."""
+    dm = du["danh_muc"]
+    cac_ma = set(dm.loc[dm["board"] == san, "symbol"])
+    s = du["stock"]
+    hom = s[(s["trading_date"] == ngay) & s["symbol"].isin(cac_ma)].set_index("symbol")["close"]
+    if hom.empty:
+        return None
+    ref, tran_san, _ = tham_chieu_va_tran_san(du, ngay)
+    d = (hom - ref.reindex(hom.index)).dropna()
+    tran = tran_san["ceil"].reindex(hom.index) if "ceil" in tran_san else pd.Series(np.nan, index=hom.index)
+    san_ = tran_san["floor"].reindex(hom.index) if "floor" in tran_san else pd.Series(np.nan, index=hom.index)
+    for ma in hom.index[tran.isna() | san_.isna()]:       # thiếu masterdata -> tính theo biên độ, bước giá của sàn
+        tran[ma], san_[ma] = rt.gia_tran_san(ref.get(ma, np.nan), san)
+    return {"advances": int((d > 0).sum()), "declines": int((d < 0).sum()), "unchanged": int((d == 0).sum()),
+            "ceiling_count": int((hom >= tran).sum()), "floor_count": int((hom <= san_).sum())}
+
+
+def kpi_san(m, ten_chi_so, du=None, san=None):
     if m.empty:
         return [ui.kpi(ten_chi_so, "—", "chưa có dữ liệu")]
-    c = m.iloc[-1]
+    c = m.iloc[-1].copy()
+    nguon = ""
+    tong = sum(float(c.get(k) or 0) for k in ("advances", "declines", "unchanged"))
+    if tong == 0 and du is not None and san:            # SSI không trả thống kê sàn -> tự đếm, ghi rõ nguồn
+        dem = dem_tu_co_phieu(du, san, c["trading_date"])
+        if dem:
+            for k, v in dem.items():
+                c[k] = v
+            nguon = " · đếm từ cổ phiếu phổ thông"
     return [
         ui.kpi(f"{ten_chi_so} · {c['trading_date']}", f"{c['index_value']:,.2f}", f"{c['index_change_pct']:+.2f}%",
                ui.lop_dau(c["index_change_pct"])),
-        ui.kpi(f"Tăng / Giảm / Đứng ({ten_chi_so.split('-')[0]})",
+        ui.kpi(f"Tăng / Giảm / Đứng ({ten_chi_so.split('-')[0]}) · {c['trading_date'][5:]}",
                f"<span class='tang'>{c['advances']:.0f}</span> / <span class='giam'>{c['declines']:.0f}</span> / "
-               f"<span class='tc'>{c['unchanged']:.0f}</span>", f"trần {c['ceiling_count']:.0f} · sàn {c['floor_count']:.0f}"),
+               f"<span class='tc'>{c['unchanged']:.0f}</span>",
+               f"trần {c['ceiling_count']:.0f} · sàn {c['floor_count']:.0f}{nguon}"),
     ]
 
 
 def trang_tong_quan(du, tt, tt_mac_dinh):
     st.markdown("## Tổng quan thị trường")
-    st.caption("Dành cho nhà đầu tư cá nhân sàng lọc và theo dõi toàn bộ cổ phiếu HOSE + HNX. "
+    khu_bang_chi_so(du)
+    st.caption("Dành cho nhà đầu tư cá nhân sàng lọc và theo dõi toàn bộ cổ phiếu HOSE, HNX và UPCoM. "
                "Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.")
     m, mh, idx = du["market"], du["market_hnx"], du["index"]
     if len(m) < 50:
@@ -404,11 +643,14 @@ def trang_tong_quan(du, tt, tt_mac_dinh):
     tb20 = m["match_value"].tail(21).iloc[:-1].mean()
     vn30_doi = idx["close"].iloc[-1] / idx["close"].iloc[-2] - 1 if len(idx) >= 2 else np.nan
     ngoai_hnx = mh.iloc[-1]["foreign_net_value"] if not mh.empty else 0
-    html_md(ui.hang_kpi(kpi_san(m, "VNINDEX") + kpi_san(mh, "HNX-INDEX") + [
+    mu = du.get("market_upcom", pd.DataFrame())
+    ngoai_upcom = mu.iloc[-1]["foreign_net_value"] if not mu.empty else 0
+    html_md(ui.hang_kpi(kpi_san(m, "VNINDEX", du, "HOSE") + kpi_san(mh, "HNX-INDEX", du, "HNX") + [
         ui.kpi("VN30", f"{idx['close'].iloc[-1]:,.2f}" if len(idx) else "—", pct(vn30_doi), ui.lop_dau(vn30_doi)),
-        ui.kpi("Khối ngoại ròng HOSE + HNX", f"{(c['foreign_net_value'] + (ngoai_hnx or 0)) / 1e9:+,.0f} tỷ",
-               f"HOSE {c['foreign_net_value'] / 1e9:+,.0f} · HNX {(ngoai_hnx or 0) / 1e9:+,.0f}",
-               ui.lop_dau(c["foreign_net_value"] + (ngoai_hnx or 0))),
+        ui.kpi("Khối ngoại ròng 3 sàn", f"{(c['foreign_net_value'] + (ngoai_hnx or 0) + (ngoai_upcom or 0)) / 1e9:+,.0f} tỷ",
+               f"HOSE {c['foreign_net_value'] / 1e9:+,.0f} · HNX {(ngoai_hnx or 0) / 1e9:+,.0f} · "
+               f"UPCoM {(ngoai_upcom or 0) / 1e9:+,.0f}",
+               ui.lop_dau(c["foreign_net_value"] + (ngoai_hnx or 0) + (ngoai_upcom or 0))),
         ui.kpi("Giá trị khớp lệnh HOSE", f"{c['match_value'] / 1e9:,.0f} tỷ",
                f"{(c['match_value'] / tb20 - 1) * 100:+.0f}% so với TB 20 phiên"),
     ]))
@@ -427,11 +669,11 @@ def trang_tong_quan(du, tt, tt_mac_dinh):
                 f'{html.escape(nd["thanh_khoan"])}<br><span class="phu">Rủi ro chung thị trường:</span> biến động dự báo '
                 f'bình quân {rr["gia_tri"] * 100:.1f}%/năm, cao hơn {rr["phan_vi"]:.0f}% số phiên lịch sử ({muc_rr}).</div>'
                 f'<div class="ghi-chu" style="margin-top:8px">Xu hướng, độ rộng, khối ngoại tính trên sàn HOSE; tỷ lệ cổ '
-                f'phiếu trên đường TB 20 phiên và rủi ro tính trên toàn bộ HOSE + HNX. Mỗi tín hiệu +1 / −1 / 0; tổng ≥ +2 '
+                f'phiếu trên đường TB 20 phiên và rủi ro tính trên toàn bộ HOSE + HNX + UPCoM. Mỗi tín hiệu +1 / −1 / 0; tổng ≥ +2 '
                 f'là Tích cực, ≤ −2 là Tiêu cực; độ rộng tính điểm khi cao hơn 60% hoặc thấp hơn 40% số phiên lịch sử. '
                 f'Đây là mô tả trạng thái, không phải dự báo.</div></div>')
         rr_bang = ev.du_bao_rui_ro(tt_mac_dinh["nt"])
-        bx = bang_xep_hang(tt["nt"], tt["kq"], du["lich"][-1])
+        bx = bang_xep_hang(tt["nt"], tt["kq"], du["lich"][-1], tt.get("nguong_adtv", config.NGUONG_ADTV_TOI_THIEU))
         dong_rr = " &nbsp; ".join(f"<b>{m_}</b> {v * 100:.0f}%" for m_, v in rr_bang["rui_ro_du_bao_nam"].head(6).items())
         dong_bx = " &nbsp; ".join(f"<b>{m_}</b> {v:+.2f}" for m_, v in bx["diem"].dropna().head(6).items())
         html_md(f'<div class="the"><div class="tieu-de">Rủi ro dự báo cao nhất tuần tới (toàn thị trường)</div>{dong_rr}'
@@ -533,19 +775,23 @@ def khu_thi_truong_trong_phien(du, tt):
 # ======================= Trang: Bảng giá =======================
 def trang_bang_gia(du, tt):
     st.markdown("## Bảng giá")
+    khu_bang_chi_so(du)
     d = bo_loc_pham_vi(du["danh_muc"], "bg")
     c = st.columns([1.4, 1, 3])
     sap_xep = c[0].selectbox("Sắp xếp", ["Giá trị khớp (cao → thấp)", "% thay đổi (cao → thấp)",
                                          "% thay đổi (thấp → cao)", "OBI (cao → thấp)", "Mã (A → Z)"], key="bg_sx")
     so_dong = c[1].selectbox("Số dòng", [30, 50, 100, 200, "Tất cả"], index=1, key="bg_sd")
+    html_md('<div class="chu-giai">Đơn vị giá: nghìn đồng · '
+            '<span class="tang">xanh lá</span> tăng · <span class="giam">đỏ</span> giảm · '
+            '<span class="tc">vàng</span> tham chiếu · <span class="tran">tím</span> trần · <span class="san">xanh lam</span> sàn · '
+            '<b>OBI</b> = (KL đặt mua 3 bước − KL đặt bán 3 bước) / tổng, từ −1 (áp lực bán) đến +1 (áp lực mua) · '
+            '<b>Nhịp TK</b> = giá trị đã khớp ÷ (ADTV20 × tỷ lệ thời gian giao dịch đã qua), &gt; 1 là sôi động hơn '
+            'bình thường · <b>*</b> chưa có sổ lệnh của mã trong phiên</div>')
     khu_bang_gia(du, tt, list(d["symbol"]), dict(zip(du["danh_muc"]["symbol"], du["danh_muc"]["board"])), sap_xep, so_dong)
     a, b = st.columns([2, 5])
     ma = a.selectbox("Xem chi tiết mã", list(d["symbol"]) or ["—"], key="bg_ma")
     if b.button("Mở trang Cổ phiếu", key="bg_mo") and ma != "—":
         chuyen_den_co_phieu(ma)
-    st.caption("Đơn vị giá: nghìn đồng. Màu theo quy ước bảng giá: xanh lá tăng, đỏ giảm, vàng tham chiếu, tím trần, "
-               "xanh lam sàn. OBI = (KL đặt mua 3 bước − KL đặt bán 3 bước) / tổng, từ −1 (áp lực bán) đến +1 (áp lực mua). "
-               "Nhịp TK = giá trị đã khớp ÷ (ADTV20 × tỷ lệ thời gian giao dịch đã qua); > 1 là sôi động hơn bình thường.")
 
 
 @st.fragment(run_every=3)
@@ -629,10 +875,11 @@ def trang_chi_tiet(du, tt, tt_mac_dinh):
         st.warning("Chưa có dữ liệu ngày của mã này (có thể chưa tải lịch sử).")
         return
     ngay = du["lich"][-1]
-    bx = them_hang_nganh(bang_xep_hang(tt["nt"], tt["kq"], ngay), du["danh_muc"].set_index("symbol")["icb_name"])
+    bx = them_hang_nganh(bang_xep_hang(tt["nt"], tt["kq"], ngay, tt.get("nguong_adtv", config.NGUONG_ADTV_TOI_THIEU)), du["danh_muc"].set_index("symbol")["icb_name"])
     rr = ev.du_bao_rui_ro(tt_mac_dinh["nt"])
     cuoi, truoc = s.iloc[-1], s.iloc[-2] if len(s) > 1 else s.iloc[-1]
-    doi = cuoi["close"] / truoc["close"] - 1
+    ref_ma = tham_chieu_va_tran_san(du, cuoi["trading_date"])[0].get(ma, np.nan)
+    doi = cuoi["close"] / ref_ma - 1 if pd.notna(ref_ma) and ref_ma else cuoi["close"] / truoc["close"] - 1  # so với tham chiếu
     room = bx.loc[ma, "room_con_lai"] if ma in bx.index else np.nan
     the = [ui.kpi(f"Đóng cửa · {cuoi['trading_date']}", f"{cuoi['close'] / 1000:,.2f}", pct(doi), ui.lop_dau(doi)),
            ui.kpi("GT khớp phiên", f"{cuoi['match_value'] / 1e9:,.1f} tỷ",
@@ -688,6 +935,58 @@ def trang_chi_tiet(du, tt, tt_mac_dinh):
                               hovermode="closest")
             ve(fig, 300)
             st.caption(giai_thich(dong))
+    khu_lich_su_dai(ma, s)
+
+
+def khu_lich_su_dai(ma, s):
+    st.markdown("#### Lịch sử giá dài hạn")
+    ss_ = st.session_state
+    if not (ss_.get("key") and ss_.get("secret")):
+        st.info("Cần key SSI (file .env hoặc trang Tài khoản & cài đặt) để lấy lịch sử dài hạn từ SSI.")
+        return
+    gia_tk = s["close"].iloc[-1] if not s.empty else None
+    kq = lich_su_dai(ma, ss_["key"], ss_["secret"], gio_vn().strftime("%Y-%m-%d"), gia_tk)
+    if "loi" in kq:
+        st.warning(f"Không lấy được lịch sử dài hạn của {ma}: {kq['loi']}")
+        return
+    n = kq["nen"]
+    chon = st.radio("Khoảng", ["1 năm", "3 năm", "5 năm", "Toàn bộ"], index=1, horizontal=True, key="ls_dai")
+    so_nam = {"1 năm": 1, "3 năm": 3, "5 năm": 5, "Toàn bộ": 100}[chon]
+    moc = (pd.Timestamp(n["trading_date"].iloc[-1]) - pd.DateOffset(years=so_nam)).strftime("%Y-%m-%d")
+    nn = n[n["trading_date"] >= moc]
+    fig = go.Figure(go.Candlestick(x=nn["trading_date"], open=nn["open"] / 1000, high=nn["high"] / 1000,
+                                   low=nn["low"] / 1000, close=nn["close"] / 1000, increasing_line_color=ui.TANG,
+                                   decreasing_line_color=ui.GIAM, name=ma))
+    fig.update_layout(title=f"{ma}: nến ngày (nghìn đồng)", xaxis_rangeslider_visible=False)
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    ve(fig, 340)
+    fig = go.Figure(go.Bar(x=nn["trading_date"], y=nn["volume"] / 1e6, marker_color=S2,
+                           hovertemplate="%{x}: %{y:,.2f} triệu cp<extra></extra>"))
+    fig.update_layout(title="Khối lượng (triệu cổ phiếu)")
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    ve(fig, 180)
+    st.caption(f"Nguồn: nến ngày của SSI (/data/ohlc), {len(n):,} phiên từ {n['trading_date'].iloc[0]} đến "
+               f"{n['trading_date'].iloc[-1]}. Chỉ để tra cứu: các mô hình xếp hạng, rủi ro và kiểm định dùng giai đoạn dữ "
+               "liệu đã lập kế hoạch trước (từ 05/2025) để kết quả kiểm định không bị thay đổi sau khi đã công bố.")
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Đang lấy lịch sử giá dài hạn từ SSI…")
+def lich_su_dai(ma, _key, _secret, ngay_cap_nhat, gia_tham_khao):
+    """Nến ngày dài hạn của một mã từ SSI (/data/ohlc, timeFrame 1d), lấy khi người dùng mở mã. Chỉ để HIỂN THỊ:
+    các mô hình và kiểm định vẫn dùng giai đoạn dữ liệu đã đăng ký (từ 05/2025)."""
+    from src.data.chi_so import phan_tich_nen_ngay
+    from src.ssi_api.client import SSIAPIError, SSIClient
+    try:
+        tho = SSIClient(_key, _secret).ohlc(ma, "2000-01-01", ngay_cap_nhat, "1d")
+    except SSIAPIError as e:
+        return {"loi": str(e)[:200]}
+    n = phan_tich_nen_ngay(tho)
+    if n.empty:
+        return {"loi": "SSI không trả dữ liệu nến ngày cho mã này"}
+    if gia_tham_khao and n["close"].iloc[-1] * 1000 / gia_tham_khao < 2 and n["close"].median() < 1000:
+        for c_ in ("open", "high", "low", "close"):         # giá theo nghìn đồng -> quy về đồng
+            n[c_] = n[c_] * 1000
+    return {"nen": n}
 
 
 @st.fragment(run_every=5)
@@ -775,13 +1074,20 @@ def khu_mot_ma_trong_phien(du, ma):
 def trang_bo_loc(du, tt):
     st.markdown("## Bộ lọc đa nhân tố")
     st.info("Bảng mô tả trạng thái hiện tại theo 5 nhân tố, cập nhật sau mỗi phiên; điểm z so với TOÀN BỘ cổ phiếu đủ điều "
-            "kiện thanh khoản trên HOSE + HNX. Kiểm định cho thấy điểm tổng hợp không dự báo được lợi suất tuần sau (xem kết "
+            "kiện thanh khoản trên cả 3 sàn. Kiểm định cho thấy điểm tổng hợp không dự báo được lợi suất tuần sau (xem kết "
             "quả cập nhật ở trang Kiểm chứng). Dùng để sàng lọc và hiểu cổ phiếu, không dùng như tín hiệu mua/bán.")
     d = bo_loc_pham_vi(du["danh_muc"], "bl")
+    if (d["board"] == "UPCOM").any():          # quy tắc định trước trong kế hoạch H5
+        h5 = bang_chung_upcom(st.session_state.get("_phien_ban") or thoi_gian_file(config.DB_PATH))
+        if not h5.get("du_du_lieu") or not h5.get("a_du"):
+            st.caption("Mã UPCoM: chưa đủ dữ liệu để kiểm chứng khả năng dự báo của điểm số trên UPCoM (kế hoạch H5).")
+        elif not h5.get("a_dat"):
+            st.caption("Mã UPCoM: chưa kiểm chứng được khả năng dự báo của điểm số trên UPCoM (H5a không đạt, xem trang "
+                       "Kiểm chứng). Điểm của mã UPCoM chỉ mang tính mô tả.")
     lich_co_diem = [x for x in du["lich"] if tt["kq"]["diem"].loc[x].notna().any()]
     ngay = st.select_slider("Phiên", options=lich_co_diem, value=lich_co_diem[-1])
     dm = du["danh_muc"].set_index("symbol")
-    bx = them_hang_nganh(bang_xep_hang(tt["nt"], tt["kq"], ngay), dm["icb_name"])
+    bx = them_hang_nganh(bang_xep_hang(tt["nt"], tt["kq"], ngay, tt.get("nguong_adtv", config.NGUONG_ADTV_TOI_THIEU)), dm["icb_name"])
     chi_co_diem = st.checkbox("Chỉ hiện mã đủ điều kiện xếp hạng", value=True, key="bl_cd")
     bx = bx[bx.index.isin(d["symbol"])]
     if chi_co_diem:
@@ -840,9 +1146,9 @@ def trang_bo_loc(du, tt):
 
 
 # ======================= Trang: Rủi ro =======================
-def trang_rui_ro(du, tt, bc, h4, tb):
+def trang_rui_ro(du, tt, bc, h4, tb, h5=None):
     st.markdown("## Cảnh báo rủi ro tuần tới")
-    st.caption("Dự báo mức biến động giá tuần tới của mọi cổ phiếu HOSE + HNX bằng EWMA (λ = 0,94, chuẩn RiskMetrics), "
+    st.caption("Dự báo mức biến động giá tuần tới của mọi cổ phiếu HOSE, HNX, UPCoM bằng EWMA (λ = 0,94, chuẩn RiskMetrics), "
                "cập nhật sau mỗi phiên. Rủi ro dự báo được vì hai lý do: mức rủi ro tương đối giữa các mã khá bền vững, và "
                "biến động tập trung theo cụm (giai đoạn dao động mạnh thường kéo dài). Cảnh báo cho biết giá sẽ dao động mạnh, "
                "không cho biết giá tăng hay giảm.")
@@ -855,7 +1161,9 @@ def trang_rui_ro(du, tt, bc, h4, tb):
                        f"chọn ngẫu nhiên: {tb['ngau_nhien_nhom']:.1f}")]
     the += [ui.kpi("Riêng VN30 · IC giai đoạn độc lập", f"{h2['ic_ngoai_mau']:+.3f}", f"t = {h2['t_ngoai_mau']:.1f}")]
     if h4.get("du_du_lieu"):
-        the += [ui.kpi("Riêng ngoài VN30 · IC 1/3 cuối", f"{h4['b_sau']['ic_tb']:+.3f}", f"t = {h4['b_sau']['t_stat']:.1f}")]
+        the += [ui.kpi("HOSE + HNX ngoài VN30 · IC 1/3 cuối", f"{h4['b_sau']['ic_tb']:+.3f}", f"t = {h4['b_sau']['t_stat']:.1f}")]
+    if h5 and h5.get("du_du_lieu") and pd.notna(h5["b_sau"]["ic_tb"]):
+        the += [ui.kpi("Riêng UPCoM · IC 1/3 cuối", f"{h5['b_sau']['ic_tb']:+.3f}", f"t = {h5['b_sau']['t_stat']:.1f}")]
     html_md('<div class="the"><div class="tieu-de">Độ tin cậy đã kiểm chứng (tính lại trên dữ liệu mới nhất)</div>'
             + ui.hang_kpi(the)
             + '<div class="ghi-chu">IC là mức độ thứ tự rủi ro dự báo khớp với thứ tự biến động thực tế 5 phiên sau (từ −1 đến +1). '
@@ -890,7 +1198,7 @@ def trang_rui_ro(du, tt, bc, h4, tb):
 
 
 # ======================= Trang: Kiểm chứng =======================
-NGUONG_BONFERRONI = 2.6          # 5 giả thuyết, α = 0,05/5
+NGUONG_BONFERRONI = 2.69         # 7 giả thuyết (H1, H2, H3, H4a, H4b, H5a, H5b), α = 0,05/7
 
 
 def muc_bang_chung(ic, t, dieu_kien=True):
@@ -924,10 +1232,10 @@ def _bang_backtest(kq, nhom_20: bool):
                               "sharpe": "Sharpe (rf = 0)", "sut_giam_toi_da": "Sụt giảm tối đa"}).reset_index(names="Danh mục")
 
 
-def trang_kiem_chung(du, bc, h4, tb):
+def trang_kiem_chung(du, bc, h4, tb, h5):
     st.markdown("## Kiểm chứng: các công cụ trên web có đáng tin không?")
     html_md('<div class="the"><div class="ghi-chu" style="font-size:14px;line-height:1.6">'
-            "Mỗi công cụ trên web được thử lại trên dữ liệu thật của các cổ phiếu HOSE + HNX từ 05/2025 đến phiên mới nhất, "
+            "Mỗi công cụ trên web được thử lại trên dữ liệu thật của các cổ phiếu HOSE, HNX, UPCoM từ 05/2025 đến phiên mới nhất, "
             "đúng như cách nhà đầu tư dùng: tại mỗi thời điểm chỉ dùng thông tin đã có, rồi so với điều xảy ra sau đó. "
             "Cách kiểm tra (dữ liệu nào, đo bằng gì, thế nào là đạt) được viết ra và lưu công khai lên GitHub "
             "<b>trước khi chạy</b>, nên không thể chỉnh sửa để kết quả đẹp hơn. Kết quả không đạt cũng được công bố. "
@@ -938,14 +1246,15 @@ def trang_kiem_chung(du, bc, h4, tb):
             "rủi ro = +0,5 nghĩa là mã bị dự báo rủi ro hơn thì thực tế phần lớn cũng biến động mạnh hơn. Với dự báo lợi suất "
             "cổ phiếu, IC 0,03–0,05 đã được coi là có giá trị nếu ổn định.\n"
             "- **t**: độ tin cậy thống kê của IC trung bình. t ≥ 2 là ngưỡng thông thường (khả năng do may rủi dưới 5%).\n"
-            "- **Bằng chứng mạnh / yếu**: vì kiểm tra 5 câu hỏi cùng lúc, khả năng có ít nhất một kết quả 'đạt' do may rủi tăng lên. "
+            "- **Bằng chứng mạnh / yếu**: vì làm 7 phép kiểm định cùng lúc, khả năng có ít nhất một kết quả 'đạt' do may rủi tăng lên. "
             f"Ngưỡng nghiêm ngặt (hiệu chỉnh Bonferroni) là t ≥ {NGUONG_BONFERRONI}: đạt ngưỡng này là bằng chứng mạnh; chỉ đạt "
             "t ≥ 2 là bằng chứng yếu.\n"
             "- **Giai đoạn kiểm tra độc lập (ngoài mẫu)**: phần dữ liệu không dùng khi thiết kế mô hình. Với các mã ngoài VN30, "
             "toàn bộ dữ liệu là độc lập vì mô hình được thiết kế trên VN30 rồi áp nguyên sang.\n"
-            "- **Toàn thị trường (tổng hợp)**: áp mô hình lên toàn bộ mã HOSE + HNX cùng lúc, đúng như điểm số trang Bộ lọc "
-            "và Rủi ro đang hiển thị. Hai dòng 'VN30' và 'Ngoài VN30' là hai phép kiểm tra đã đặt kế hoạch trước; kết luận chính "
-            "thức dựa trên hai dòng này.")
+            "- **Toàn thị trường (tổng hợp)**: áp mô hình lên toàn bộ mã HOSE, HNX, UPCoM cùng lúc, đúng như điểm số trang Bộ lọc "
+            "và Rủi ro đang hiển thị. Các dòng 'VN30', 'Ngoài VN30 (HOSE + HNX)' và 'UPCoM' là các phép kiểm tra đã đặt kế "
+            "hoạch trước; kết luận chính thức dựa trên các dòng này. Mỗi sàn được kiểm tra riêng vì quy chế giao dịch khác "
+            "nhau (UPCoM: biên độ ±15%, giá tham chiếu là giá bình quân phiên trước, thanh khoản thấp hơn).")
 
     v1, h2, h3 = bc["v1"], bc["h2"], bc["h3"]
     h1 = bang_chung_h1(thoi_gian_file(DB_INTRADAY) // 600)
@@ -953,7 +1262,7 @@ def trang_kiem_chung(du, bc, h4, tb):
     du_h1 = h1.get("so_moc", 0) >= 30
     ic_v1_ngoai, ic_v1_toan = v1["ngoai_mau"].attrs["ic"], v1["toan_ky"].attrs["ic"]
     ic_h3 = bt.thong_ke_ic(h3["ic"]) if not h3.empty else {"ic_tb": np.nan, "t_stat": np.nan}
-    co_h4, co_tb = h4.get("du_du_lieu", False), tb.get("du_du_lieu", False)
+    co_h4, co_tb, co_h5 = h4.get("du_du_lieu", False), tb.get("du_du_lieu", False), h5.get("du_du_lieu", False)
 
     # ---- Kết luận từng câu hỏi (dựa trên các phép kiểm tra đã đặt kế hoạch trước) ----
     kl1 = ("Công bố sau 15:00 ngày " + NGAY_CHOT_H1) if an_h1 else (
@@ -961,18 +1270,20 @@ def trang_kiem_chung(du, bc, h4, tb):
     kl2_vn30 = muc_bang_chung(h2["ic_ngoai_mau"], h2["t_ngoai_mau"])
     kl2_ngoai = muc_bang_chung(min(h4["b_dau"]["ic_tb"], h4["b_sau"]["ic_tb"]),
                                min(h4["b_dau"]["t_stat"], h4["b_sau"]["t_stat"])) if co_h4 else "Chưa đủ dữ liệu"
+    kl2_upcom = muc_bang_chung(min(h5["b_dau"]["ic_tb"], h5["b_sau"]["ic_tb"]),
+                               min(h5["b_dau"]["t_stat"], h5["b_sau"]["t_stat"])) if co_h5 else "Chưa đủ dữ liệu"
     kl3 = muc_bang_chung(ic_h3["ic_tb"], ic_h3["t_stat"])
     kl4_vn30 = muc_bang_chung(ic_v1_ngoai["ic_tb"], ic_v1_ngoai["t_stat"])
     kl4_ngoai = muc_bang_chung(h4["a"]["ic_tb"], h4["a"]["t_stat"]) if co_h4 else "Chưa đủ dữ liệu"
+    kl4_upcom = (muc_bang_chung(h5["a"]["ic_tb"], h5["a"]["t_stat"]) if co_h5 and h5.get("a_du") else "Chưa đủ dữ liệu")
 
     def gop(*kl):
+        ten = ("VN30", "HOSE + HNX ngoài VN30", "UPCoM")
         if all(k.startswith("Đạt · bằng chứng mạnh") for k in kl):
-            return "Đạt · bằng chứng mạnh"
+            return "Đạt · bằng chứng mạnh (cả 3 nhóm)"
         if all(k == "Không đạt" for k in kl):
             return "Không đạt"
-        if any(k.startswith("Đạt") for k in kl):
-            return "Chưa ổn định: " + " · ".join(f"{n} {k.lower()}" for n, k in zip(("VN30", "ngoài VN30"), kl))
-        return "Chưa đủ dữ liệu"
+        return "Khác nhau theo nhóm: " + " · ".join(f"{n} {k.lower()}" for n, k in zip(ten, kl))
 
     so_ma_tb = f"{tb['so_ma']} mã" if co_tb else "toàn thị trường"
     tom_tat = [
@@ -981,14 +1292,15 @@ def trang_kiem_chung(du, bc, h4, tb):
          "Kết luận": kl1, "Trên web dùng thế nào": "Cột OBI (Bảng giá) chỉ để xem áp lực mua/bán, không phải tín hiệu mua bán"},
         {"Câu hỏi": "2. Cảnh báo rủi ro tuần tới có đúng không?",
          "Phạm vi đã kiểm tra": f"Toàn thị trường · {so_ma_tb}",
-         "Kết luận": gop(kl2_vn30, kl2_ngoai), "Trên web dùng thế nào": "Trang Rủi ro: dùng để giảm tỷ trọng mã bị cảnh báo cao"},
+         "Kết luận": gop(kl2_vn30, kl2_ngoai, kl2_upcom),
+         "Trên web dùng thế nào": "Trang Rủi ro: dùng để giảm tỷ trọng mã bị cảnh báo cao"},
         {"Câu hỏi": "3. Tự điều chỉnh trọng số theo hiệu quả quá khứ có tốt hơn không?",
          "Phạm vi đã kiểm tra": "30 mã VN30", "Kết luận": kl3,
          "Trên web dùng thế nào": "Không dùng: web giữ bộ trọng số cố định do người dùng chọn" if kl3 == "Không đạt"
          else "Có thể cân nhắc dùng"},
         {"Câu hỏi": "4. Điểm xếp hạng 5 nhân tố có chọn được cổ phiếu tăng tốt hơn tuần sau không?",
          "Phạm vi đã kiểm tra": f"Toàn thị trường · {so_ma_tb}",
-         "Kết luận": gop(kl4_vn30, kl4_ngoai),
+         "Kết luận": gop(kl4_vn30, kl4_ngoai, kl4_upcom),
          "Trên web dùng thế nào": "Trang Bộ lọc: dùng để sàng lọc theo đặc điểm (thanh khoản, dòng tiền, rủi ro); "
                                   "chưa nên coi là dự báo tăng giá"},
     ]
@@ -1042,11 +1354,20 @@ def trang_kiem_chung(du, bc, h4, tb):
                   "Trúng nhóm rủi ro nhất mỗi tuần": f"{ngoai2['trung_top5_ewma'].mean():.1f}/5 (ngẫu nhiên {h2['ngau_nhien_top5']:.1f})",
                   "Kết luận": kl2_vn30})
     if co_h4:
-        dong2.append({"Phạm vi": f"Ngoài VN30 · {h4['so_ma']} mã", "Giai đoạn": "2/3 đầu · 1/3 cuối (toàn bộ độc lập)",
+        dong2.append({"Phạm vi": f"HOSE + HNX ngoài VN30 · {h4['so_ma']} mã", "Giai đoạn": "2/3 đầu · 1/3 cuối (toàn bộ độc lập)",
                       "IC": f"{h4['b_dau']['ic_tb']:+.3f} · {h4['b_sau']['ic_tb']:+.3f}",
                       "t": f"{h4['b_dau']['t_stat']:+.1f} · {h4['b_sau']['t_stat']:+.1f}",
                       "Trúng nhóm rủi ro nhất mỗi tuần": f"{h4['trung_nhom']:.1f}/{h4['co_nhom']:.0f} (ngẫu nhiên {h4['ngau_nhien_nhom']:.1f})",
                       "Kết luận": kl2_ngoai})
+    if co_h5:
+        dong2.append({"Phạm vi": f"UPCoM · {h5['so_ma']} mã", "Giai đoạn": "2/3 đầu · 1/3 cuối (toàn bộ độc lập)",
+                      "IC": f"{h5['b_dau']['ic_tb']:+.3f} · {h5['b_sau']['ic_tb']:+.3f}",
+                      "t": f"{h5['b_dau']['t_stat']:+.1f} · {h5['b_sau']['t_stat']:+.1f}",
+                      "Trúng nhóm rủi ro nhất mỗi tuần": f"{h5['trung_nhom']:.1f}/{h5['co_nhom']:.0f} (ngẫu nhiên {h5['ngau_nhien_nhom']:.1f})",
+                      "Kết luận": kl2_upcom})
+    else:
+        dong2.append({"Phạm vi": "UPCoM", "Giai đoạn": "—", "IC": "—", "t": "—", "Trúng nhóm rủi ro nhất mỗi tuần": "—",
+                      "Kết luận": "Chưa có dữ liệu lịch sử UPCoM"})
     bang(pd.DataFrame(dong2))
     st.caption("Nhóm rủi ro nhất: 5 mã với VN30, 20% số mã đủ điều kiện với phạm vi rộng hơn.")
     if co_tb:
@@ -1104,10 +1425,20 @@ def trang_kiem_chung(du, bc, h4, tb):
                   "Nhóm 20% điểm cao − thấp": "— (rổ 30 mã: so Top 5 với Bottom 5 ở biểu đồ)",
                   "Kết luận": kl4_vn30 + " (xét 1/3 cuối)"})
     if co_h4:
-        dong4.append({"Phạm vi": f"Ngoài VN30 · {h4['so_ma']} mã, bình quân {h4['so_ma_tb_moi_ky']:.0f} mã đủ điều kiện",
+        dong4.append({"Phạm vi": f"HOSE + HNX ngoài VN30 · {h4['so_ma']} mã, bình quân {h4['so_ma_tb_moi_ky']:.0f} mã đủ điều kiện",
                       "IC toàn kỳ": _so_ic(h4["a"]), "t": _so_t(h4["a"]), "IC 1/3 cuối": f"{_so_ic(h4['a_cuoi'])} (t = {_so_t(h4['a_cuoi'])})",
                       "Nhóm 20% điểm cao − thấp": f"{h4['chenh_nhom_tb'] * 100:+.2f}%/tuần (t = {h4['chenh_nhom_t']:+.2f})",
                       "Kết luận": kl4_ngoai + " (xét toàn kỳ)"})
+    if co_h5:
+        dong4.append({"Phạm vi": f"UPCoM · {h5['so_ma']} mã, bình quân {h5['so_ma_tb_moi_ky']:.0f} mã đủ điều kiện",
+                      "IC toàn kỳ": _so_ic(h5["a"]), "t": _so_t(h5["a"]),
+                      "IC 1/3 cuối": f"{_so_ic(h5['a_cuoi'])} (t = {_so_t(h5['a_cuoi'])})",
+                      "Nhóm 20% điểm cao − thấp": (f"{h5['chenh_nhom_tb'] * 100:+.2f}%/tuần (t = {h5['chenh_nhom_t']:+.2f})"
+                                                   if pd.notna(h5["chenh_nhom_tb"]) else "—"),
+                      "Kết luận": kl4_upcom + ("" if h5.get("a_du") else f" ({h5.get('so_ky_a', 0)} kỳ, cần ≥ 10)")})
+    else:
+        dong4.append({"Phạm vi": "UPCoM", "IC toàn kỳ": "—", "t": "—", "IC 1/3 cuối": "—", "Nhóm 20% điểm cao − thấp": "—",
+                      "Kết luận": "Chưa có dữ liệu lịch sử UPCoM"})
     bang(pd.DataFrame(dong4))
     if co_tb and co_h4:
         st.caption("Dòng 'Toàn thị trường' xếp hạng VN30 và các mã vừa, nhỏ chung một bảng, nên IC của nó gồm cả phần chênh lệch "
@@ -1116,14 +1447,15 @@ def trang_kiem_chung(du, bc, h4, tb):
                    "trên hai dòng VN30 và Ngoài VN30, và trên kết quả ở 1/3 thời gian gần nhất.")
 
     lua_chon = (["Toàn thị trường · nhóm 20% điểm cao nhất"] if co_tb else []) + ["VN30 · 5 mã điểm cao nhất"] + \
-               (["Ngoài VN30 · nhóm 20% điểm cao nhất"] if co_h4 else [])
+               (["HOSE + HNX ngoài VN30 · nhóm 20% điểm cao nhất"] if co_h4 else []) + \
+               (["UPCoM · nhóm 20% điểm cao nhất"] if co_h5 and h5.get("a_du") else [])
     chon = st.radio("Mô phỏng đầu tư theo điểm số", lua_chon, horizontal=True, key="kc_bt")
     if chon.startswith("VN30"):
         kq, nhom_20 = v1["chi_tiet"], False
         duong = [("top_sau_phi", "5 mã điểm cao nhất (sau phí)", S1), ("ca_ro", "Bình quân 30 mã", S2),
                  ("chi_so_vn30", "Chỉ số VN30", S3)]
     else:
-        kq, nhom_20 = (tb if chon.startswith("Toàn") else h4)["chi_tiet_a"], True
+        kq, nhom_20 = (tb if chon.startswith("Toàn") else h5 if chon.startswith("UPCoM") else h4)["chi_tiet_a"], True
         duong = [("top_sau_phi", "Nhóm 20% điểm cao nhất (sau phí)", S1), ("ca_ro", "Bình quân các mã đủ điều kiện", S2),
                  ("bottom", "Nhóm 20% điểm thấp nhất", S3)]
     fig = go.Figure()
@@ -1171,6 +1503,9 @@ def trang_kiem_chung(du, bc, h4, tb):
     tom.append(("trên VN30" if tom else "Trên VN30") + (" cũng" if tom and not kl4_ngoai.startswith("Đạt") else "")
                + f" {'không' if not kl4_vn30.startswith('Đạt') else 'có'} có khả năng dự báo ở giai đoạn kiểm tra độc lập "
                f"(IC {ic_v1_ngoai['ic_tb']:+.3f}, t = {ic_v1_ngoai['t_stat']:+.2f})")
+    if co_h5:
+        tom.append("trên UPCoM: " + (kl4_upcom.lower() if h5.get("a_du") else
+                                     f"chưa đủ dữ liệu ({h5.get('so_ky_a', 0)} kỳ có ≥ 10 mã đủ thanh khoản, cần ≥ 10 kỳ)"))
     st.markdown("**Ý nghĩa cho nhà đầu tư.** " + "; ".join(tom) + ". Vì vậy điểm xếp hạng nên dùng để **sàng lọc** "
                 "cổ phiếu theo các đặc điểm mong muốn (thanh khoản tốt, dòng tiền vào, rủi ro thấp), không nên dùng như một "
                 "dự báo tăng giá. Một giải thích có thể (chưa được kiểm chứng): nhóm vốn hóa lớn được theo dõi nhiều nên thông tin "
@@ -1222,11 +1557,11 @@ def trang_chat_luong(du):
 def trang_phuong_phap():
     st.markdown("## Phương pháp và giới hạn")
     st.markdown("""
-**Phạm vi:** toàn bộ cổ phiếu phổ thông HOSE + HNX (không gồm ETF, chứng quyền, UPCoM). Mọi trang dùng chung bộ lọc: sàn, ngành ICB, nhóm cổ phiếu (VN30, VN100, Midcap, Smallcap, HNX30, ngoài VN30 – thành phần lấy từ SSI), thanh khoản bình quân 20 phiên và danh sách mã theo dõi.
+**Phạm vi:** toàn bộ cổ phiếu phổ thông HOSE, HNX và UPCoM (không gồm ETF, chứng quyền, trái phiếu, phái sinh). Phép kiểm định H4 đã lập kế hoạch trước giữ nguyên phạm vi HOSE + HNX; UPCoM chỉ có trong dòng 'Toàn thị trường (tổng hợp)' ở trang Kiểm chứng. Mọi trang dùng chung bộ lọc: sàn, ngành ICB, nhóm cổ phiếu (VN30, VN100, Midcap, Smallcap, HNX30, ngoài VN30 – thành phần lấy từ SSI), thanh khoản bình quân 20 phiên và danh sách mã theo dõi.
 
 **Nguồn dữ liệu:** SSI FastConnect API v3.
-- REST: `securitiesSummary` (giá, thanh khoản, đặt mua/bán, khối ngoại từng mã), `securitiesSummary?index=VN30` (chỉ số VN30), `securitiesByBoard` (danh sách mã, ngành), `indexSummary` (VNINDEX, HNX-Index, độ rộng, khối ngoại ròng), `masterdata` (giá tham chiếu, trần, sàn).
-- WebSocket toàn sàn (`subscribe_board` HOSE + HNX): nến 1 phút, sổ lệnh cuối mỗi phút, trạng thái mới nhất cho mọi mã; riêng VN30 lưu thêm sổ lệnh từng giây và từng lệnh khớp (phục vụ kiểm định H1).
+- REST: `securitiesSummary` (giá, thanh khoản, đặt mua/bán, khối ngoại từng mã), `securitiesSummary?index=VN30` (chỉ số VN30), `securitiesByBoard` (danh sách mã, ngành), `indexSummary` (VNINDEX, HNX-Index, UPCoM-Index, độ rộng, khối ngoại ròng), `ohlc` (nến 1 phút của mọi mã và các chỉ số; nến ngày dài hạn trên trang Cổ phiếu), `masterdata` (giá tham chiếu, trần, sàn).
+- WebSocket toàn sàn (`subscribe_board` HOSE + HNX + UPCoM): nến 1 phút, sổ lệnh cuối mỗi phút, trạng thái mới nhất cho mọi mã; riêng VN30 lưu thêm sổ lệnh từng giây và từng lệnh khớp (phục vụ kiểm định H1).
 - Gọi API tối đa khoảng 2,5 yêu cầu/giây; tự chờ khi bị giới hạn tần suất (429); dừng hẳn khi bị chặn (403).
 
 **Phần nào thời gian thực, phần nào cập nhật cuối phiên**
@@ -1237,7 +1572,7 @@ def trang_phuong_phap():
 
 **Nhân tố và điểm:** chuẩn hóa z theo mặt cắt từng phiên trên toàn bộ mã đủ điều kiện, cắt ở ±3 (để một giá trị cực đoan không chi phối xếp hạng); điểm là trung bình có trọng số; chỉ dùng dữ liệu đến phiên t (kiểm thử tự động "không nhìn trước tương lai"). Hạng ngành là hạng giữa các mã cùng ngành ICB.
 
-**Cơ sở các ngưỡng:** ADTV20 tối thiểu 10 tỷ đồng/phiên tại chính phiên đó (ngưỡng nghiệp vụ: lệnh 1 tỷ đồng chỉ chiếm tối đa 10% giá trị giao dịch bình quân, hạn chế tác động giá; người dùng chỉnh được); cửa sổ phải có ≥ 75% số phiên mới tính nhân tố; mức cảnh báo rủi ro theo tam phân vị; nhận định thị trường và cảnh báo OBI dùng phân vị của chính lịch sử dữ liệu (độ rộng: 60%/40%; |OBI|: 80%). Biên độ giá HOSE ±7%, HNX ±10%.
+**Cơ sở các ngưỡng:** ADTV20 tối thiểu 10 tỷ đồng/phiên tại chính phiên đó (ngưỡng nghiệp vụ: lệnh 1 tỷ đồng chỉ chiếm tối đa 10% giá trị giao dịch bình quân, hạn chế tác động giá; người dùng chỉnh được); cửa sổ phải có ≥ 75% số phiên mới tính nhân tố; mức cảnh báo rủi ro theo tam phân vị; nhận định thị trường và cảnh báo OBI dùng phân vị của chính lịch sử dữ liệu (độ rộng: 60%/40%; |OBI|: 80%). Biên độ giá HOSE ±7%, HNX ±10%, UPCoM ±15%.
 
 **Dự báo rủi ro:** EWMA λ = 0,94 (RiskMetrics) trên lợi suất ngày, quy ra năm; mức cảnh báo là tương đối so với toàn thị trường.
 
@@ -1254,6 +1589,7 @@ def trang_phuong_phap():
                 "lưu lên GitHub trước khi xem kết quả (thời điểm lưu kiểm tra được qua lịch sử commit). Dưới đây là nguyên văn.")
     for ten_file, nhan in [("ke_hoach_kiem_dinh.md", "Kế hoạch câu hỏi 1–3 (H1–H3), lập 17/11/2026"),
                            ("ke_hoach_kiem_dinh_H4.md", "Kế hoạch kiểm tra trên các mã ngoài VN30 (H4), lập trước khi tải dữ liệu các mã này"),
+                           ("ke_hoach_kiem_dinh_H5_UPCOM.md", "Kế hoạch kiểm tra trên các mã UPCoM (H5), lập trước khi tải dữ liệu UPCoM"),
                            ("dieu_chinh_H1.md", "Điều chỉnh: chốt sớm giai đoạn thu thập sổ lệnh (H1)")]:
         with st.expander(nhan):
             p = config.GOC / "docs" / ten_file
@@ -1261,6 +1597,71 @@ def trang_phuong_phap():
 
 
 # ======================= Trang: Tài khoản & cài đặt =======================
+def form_dang_nhap(conn_u, khoa: str) -> bool:
+    ss = st.session_state
+    with st.form(f"dang_nhap_{khoa}"):
+        ten = st.text_input("Tên đăng nhập")
+        mk = st.text_input("Mật khẩu", type="password")
+        if st.form_submit_button("Đăng nhập", type="primary", use_container_width=True):
+            if auth.dang_nhap(conn_u, ten, mk):
+                ss["nguoi_dung"] = ten.strip()
+                da_luu = auth.doc_cai_dat(conn_u, ss["nguoi_dung"])
+                ss["cai_dat"].update({k: v for k, v in da_luu.items() if k in ss["cai_dat"]})
+                return True
+            st.error("Sai tên đăng nhập hoặc mật khẩu.")
+    return False
+
+
+def form_dang_ky(conn_u, khoa: str) -> bool:
+    ss = st.session_state
+    with st.form(f"dang_ky_{khoa}"):
+        ten = st.text_input("Tên đăng nhập mới (3-30 ký tự, không dấu)")
+        mk = st.text_input("Mật khẩu (tối thiểu 6 ký tự)", type="password")
+        mk2 = st.text_input("Nhập lại mật khẩu", type="password")
+        if st.form_submit_button("Tạo tài khoản", type="primary", use_container_width=True):
+            if mk != mk2:
+                st.error("Hai lần nhập mật khẩu không khớp.")
+            else:
+                ok, tb = auth.dang_ky(conn_u, ten, mk)
+                if ok:
+                    ss["nguoi_dung"] = ten.strip()
+                    return True
+                st.error(tb)
+    return False
+
+
+def trang_chao_mung():
+    """Màn hình đầu tiên khi mở web: chọn Khách / Đăng nhập / Đăng ký. Khách xem ĐẦY ĐỦ mọi chức năng; tài khoản chỉ để
+    lưu cài đặt cá nhân (bộ trọng số, danh sách theo dõi, ngưỡng thanh khoản)."""
+    ss = st.session_state
+    _, giua, _ = st.columns([1, 1.5, 1])
+    with giua:
+        html_md('<div style="text-align:center;margin-top:6vh">'
+                '<div style="font-size:30px;font-weight:700;letter-spacing:.02em">SMART SCREENER</div>'
+                '<div class="ghi-chu" style="font-size:14px;margin:6px 0 4px">Bộ lọc cổ phiếu thông minh · HOSE · HNX · UPCoM'
+                ' · dữ liệu SSI FastConnect</div>'
+                '<div class="ghi-chu" style="font-size:12.5px;margin-bottom:22px">Công cụ phân tích học thuật, không phải '
+                'khuyến nghị đầu tư.</div></div>')
+        conn_u = auth.ket_noi_users()
+        t_khach, t_dn, t_dk = st.tabs(["Chế độ Khách", "Đăng nhập", "Đăng ký"])
+        with t_khach:
+            st.markdown("Xem **đầy đủ mọi chức năng**: bảng giá, chỉ số, bộ lọc, rủi ro, kiểm chứng. Cài đặt cá nhân của "
+                        "Khách chỉ giữ đến khi đóng trình duyệt.")
+            if st.button("Vào xem với chế độ Khách", type="primary", use_container_width=True, key="vao_khach"):
+                ss["da_vao"] = True
+                st.rerun()
+        with t_dn:
+            if form_dang_nhap(conn_u, "chao"):
+                ss["da_vao"] = True
+                st.rerun()
+        with t_dk:
+            st.caption("Tài khoản dùng để lưu bộ trọng số, danh sách theo dõi và ngưỡng thanh khoản cho lần sau. "
+                       "Mật khẩu được băm (PBKDF2), lưu trên chính máy chạy web.")
+            if form_dang_ky(conn_u, "chao"):
+                ss["da_vao"] = True
+                st.rerun()
+
+
 def trang_tai_khoan(du):
     ss = st.session_state
     st.markdown("## Tài khoản và cài đặt")
@@ -1269,35 +1670,18 @@ def trang_tai_khoan(du):
         st.markdown(f"Đăng nhập: **{html.escape(ss['nguoi_dung'])}**")
         if st.button("Đăng xuất"):
             ss["nguoi_dung"] = None
+            ss["da_vao"] = False                       # về màn hình chào
             st.rerun()
     else:
         st.markdown("Chế độ **Khách**: xem đầy đủ mọi chức năng. Đăng nhập để lưu cài đặt cá nhân.")
-        with st.expander("Đăng nhập / Đăng ký", expanded=True):
+        with st.expander("Đăng nhập / Đăng ký", expanded=False):
             t1, t2 = st.tabs(["Đăng nhập", "Đăng ký"])
-            with t1, st.form("dang_nhap"):
-                ten = st.text_input("Tên đăng nhập")
-                mk = st.text_input("Mật khẩu", type="password")
-                if st.form_submit_button("Đăng nhập"):
-                    if auth.dang_nhap(conn_u, ten, mk):
-                        ss["nguoi_dung"] = ten.strip()
-                        da_luu = auth.doc_cai_dat(conn_u, ss["nguoi_dung"])
-                        ss["cai_dat"].update({k: v for k, v in da_luu.items() if k in ss["cai_dat"]})
-                        st.rerun()
-                    else:
-                        st.error("Sai tên đăng nhập hoặc mật khẩu.")
-            with t2, st.form("dang_ky"):
-                ten = st.text_input("Tên đăng nhập mới (3-30 ký tự, không dấu)")
-                mk = st.text_input("Mật khẩu (tối thiểu 6 ký tự)", type="password")
-                mk2 = st.text_input("Nhập lại mật khẩu", type="password")
-                if st.form_submit_button("Tạo tài khoản"):
-                    if mk != mk2:
-                        st.error("Hai lần nhập mật khẩu không khớp.")
-                    else:
-                        ok, tb = auth.dang_ky(conn_u, ten, mk)
-                        (st.success if ok else st.error)(tb)
-                        if ok:
-                            ss["nguoi_dung"] = ten.strip()
-                            st.rerun()
+            with t1:
+                if form_dang_nhap(conn_u, "tk"):
+                    st.rerun()
+            with t2:
+                if form_dang_ky(conn_u, "tk"):
+                    st.rerun()
 
     st.divider()
     st.markdown("**Cài đặt**")
@@ -1335,45 +1719,54 @@ def trang_tai_khoan(du):
 # ======================= Chạy =======================
 def main():
     dam_bao_co_du_lieu()
+    nhap_so_lenh_cuoi_phien(thoi_gian_file(config.GOC / "data_sample" / "so_lenh_cuoi_phien.db.gz"))
     khoi_tao_phien()
     chuyen_doi_du_lieu_cu()
     ss = st.session_state
     dv = dich_vu(ss["key"], ss["secret"]) if ss["key"] and ss["secret"] else None
-    mtime = thoi_gian_file(config.DB_PATH)
-    du = tai_du_lieu(mtime)
+    if not ss.get("da_vao"):
+        trang_chao_mung()
+        st.stop()
+    mtime = phien_ban_du_lieu(dv)
+    ss["_phien_ban"] = mtime
+    lam_nong_ket_qua(mtime)
+    du = tai_du_lieu(mtime, TOAN_BO)
     if not du["lich"]:
         st.error("Cơ sở dữ liệu chưa có phiên giao dịch nào.")
         st.stop()
-    thanh_trang_thai(du, dv)
-    cd = ss["cai_dat"]
-    tt = tinh(mtime, tuple(trong_so_hien_tai().items()), cd["nguong_adtv_ty"] * 1e9)
-    tt_mac_dinh = tinh(mtime, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU)
-    trang_ds = {
-        "Tổng quan": lambda: trang_tong_quan(du, tt, tt_mac_dinh),
-        "Bảng giá": lambda: trang_bang_gia(du, tt),
-        "Cổ phiếu": lambda: trang_chi_tiet(du, tt, tt_mac_dinh),
-        "Bộ lọc": lambda: trang_bo_loc(du, tt),
-        "Rủi ro": lambda: trang_rui_ro(du, tt_mac_dinh, bang_chung(mtime), bang_chung_h4(mtime), bang_chung_toan_bo(mtime)),
-        "Kiểm chứng": lambda: trang_kiem_chung(du, bang_chung(mtime), bang_chung_h4(mtime), bang_chung_toan_bo(mtime)),
-        "Dữ liệu": lambda: trang_chat_luong(du),
-        "Phương pháp": trang_phuong_phap,
-        "Tài khoản & cài đặt": lambda: trang_tai_khoan(du),
-    }
-    ten_trang = list(trang_ds)
+    ten_trang = ["Tổng quan", "Bảng giá", "Cổ phiếu", "Bộ lọc", "Rủi ro", "Kiểm chứng", "Dữ liệu", "Phương pháp",
+                 "Tài khoản & cài đặt"]
     if "_chuyen_trang" in ss:                 # liên kết từ trang khác (chọn mã -> trang Cổ phiếu)
         ss["trang_hien_tai"] = ss.pop("_chuyen_trang")
     tu_url = st.query_params.get("trang")
+    # Thanh trạng thái + thanh điều hướng: vẽ TRƯỚC khi tính toán (hiện ngay) và cố định ở đầu màn hình khi cuộn (CSS).
     try:
         khung = st.container(key="thanh_dieu_huong")
     except TypeError:                       # Streamlit cũ chưa hỗ trợ key cho container
         khung = st.container()
     with khung:
+        thanh_trang_thai(du, dv)
         trang = st.radio("Điều hướng", ten_trang, index=ten_trang.index(tu_url) if tu_url in ten_trang else 0,
                          horizontal=True, label_visibility="collapsed", key="trang_hien_tai")
+    cd = ss["cai_dat"]
+    tt = tinh(mtime, tuple(trong_so_hien_tai().items()), cd["nguong_adtv_ty"] * 1e9, TOAN_BO)
+    tt_mac_dinh = tinh(mtime, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, TOAN_BO)
+    trang_ds = {
+        "Tổng quan": lambda: trang_tong_quan(du, tt, tt_mac_dinh),
+        "Bảng giá": lambda: trang_bang_gia(du, tt),
+        "Cổ phiếu": lambda: trang_chi_tiet(du, tt, tt_mac_dinh),
+        "Bộ lọc": lambda: trang_bo_loc(du, tt),
+        "Rủi ro": lambda: trang_rui_ro(du, tt_mac_dinh, bang_chung(mtime), bang_chung_h4(mtime), bang_chung_toan_bo(mtime), bang_chung_upcom(mtime)),
+        "Kiểm chứng": lambda: trang_kiem_chung(du, bang_chung(mtime), bang_chung_h4(mtime), bang_chung_toan_bo(mtime), bang_chung_upcom(mtime)),
+        "Dữ liệu": lambda: trang_chat_luong(du),
+        "Phương pháp": trang_phuong_phap,
+        "Tài khoản & cài đặt": lambda: trang_tai_khoan(du),
+    }
     st.query_params["trang"] = trang
-    trang_ds[trang]()
+    with cho_ket_qua(mtime, trang):
+        trang_ds[trang]()
     html_md('<div class="ghi-chu" style="margin-top:24px;border-top:1px solid #232937;padding-top:8px">'
-            'Smart Screener HOSE + HNX · Đồ án Gói phần mềm ứng dụng cho tài chính 1 · Dữ liệu: SSI FastConnect API · '
+            'Smart Screener HOSE · HNX · UPCoM · Đồ án Gói phần mềm ứng dụng cho tài chính 1 · Dữ liệu: SSI FastConnect API · '
             'Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.</div>')
 
 
