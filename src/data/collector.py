@@ -51,8 +51,8 @@ def lay_danh_sach_ma(client, conn, index_code: str = config.CHI_SO_MAC_DINH) -> 
     chỉ số VN30 chứ không phải các mã thành phần -> dùng securitiesByBoard có tham số index.
     Kết quả chỉ được chấp nhận khi có 20-40 mã (nếu API bỏ qua tham số index và trả cả sàn
     ~400 mã thì sẽ bị loại, tránh xếp hạng nhầm cả sàn)."""
-    cach_thu = [{"board": config.SAN_MAC_DINH, "index": index_code},
-                {"index": index_code}]
+    # SSI chỉ nhận MỘT trong hai tham số board/index (gửi cả hai -> lỗi 504208)
+    cach_thu = [{"index": index_code}]
     for params in cach_thu:
         try:
             cac_dong = client.get("/data/securitiesByBoard", params)
