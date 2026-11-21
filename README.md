@@ -69,6 +69,7 @@ streamlit run app.py
 |---|---|
 | `python thu_thap_lich_su.py` | Tải lịch sử toàn bộ cổ phiếu HOSE (từ 05/2025) – một lần, chạy tiếp được nếu bị dừng |
 | `python tai_nen_phut_lich_su.py` | Tải nến 1 phút khoảng 1 năm, tóm tắt thành từng nửa phiên cho trang Dự báo – một lần, khoảng 1–1,5 giờ, chạy tiếp được |
+| `python kiem_tra_phien_thieu.py` | Hỏi lại SSI mọi phiên một mã không có dữ liệu: tải bù nếu SSI có, nếu không ghi nhận không giao dịch / SSI thiếu số liệu – một lần, sau đó web tự kiểm tra phiên mới |
 | `python chay_kiem_dinh.py` | Chạy các kiểm định trên hai nhóm, xuất CSV vào `ket_qua/` |
 | `python bo_sung_nen_phut.py` | Lấy lại nến 1 phút của một phiên từ SSI (web tự làm sau phiên) |
 | `python ghi_du_lieu_trong_phien.py` | Ghi WebSocket toàn sàn trong phiên mà không cần mở web |

@@ -111,6 +111,7 @@ class DichVuNen:
                                            f"({client.so_lan_goi} yêu cầu tới SSI)")
             self.so_lan_cap_nhat_xong += 1
             self._bo_sung_nen_phut(client, conn, kq["phien_moi_nhat"])
+            self._kiem_tra_phien_thieu(client, conn)
         except (SSIAPIError, ValueError, OSError) as e:
             log.error("Cập nhật dữ liệu ngày lỗi: %s", e)
             if isinstance(e, OSError):
@@ -154,6 +155,24 @@ class DichVuNen:
         except Exception as e:                       # không để lỗi phụ làm hỏng luồng cập nhật chính
             log.warning("Bổ sung nến 1 phút lỗi: %s", e)
             self.cap_nhat["thong_bao"] += f" · không lấy được nến 1 phút: {str(e)[:120]}"
+
+    def _kiem_tra_phien_thieu(self, client, conn):
+        """Sau mỗi lần cập nhật: hỏi lại SSI các phiên mã không có dữ liệu trong 10 phiên gần nhất chưa kiểm tra
+        (tải bù nếu SSI đã có, nếu không thì ghi nhận loại: không giao dịch / SSI thiếu số liệu). Lỗi không ảnh hưởng
+        dữ liệu chính."""
+        try:
+            from src.data.phien_thieu import kiem_tra, lich_san
+            lich = lich_san(conn)
+            if len(lich) < 10:
+                return
+            def tien_do(i, n, ma, so):
+                self.cap_nhat["thong_bao"] = f"Đang kiểm tra phiên không có dữ liệu: mã {i}/{n}"
+            dem = kiem_tra(client, conn, chi_tu_ngay=lich[-10], tien_do=tien_do)
+            if dem and sum(dem.values()):
+                self.so_lan_cap_nhat_xong += 1
+            self.cap_nhat["thong_bao"] = f"Đã cập nhật đến phiên {lich[-1]} ({client.so_lan_goi} yêu cầu tới SSI)"
+        except Exception as e:
+            log.warning("Kiểm tra phiên không có dữ liệu lỗi: %s", e)
 
     def _trang_thai_csdl(self):
         conn = storage.ket_noi()

@@ -2238,19 +2238,46 @@ def khu_tinh_trang_du_lieu(du):
     st.caption("Nguyên tắc: không tự điền, không xóa dữ liệu bất thường để bảng trông đầy đủ. Dữ liệu thiếu để trống, "
                "bất thường được gắn cờ và công khai tại đây.")
     d = bo_loc_pham_vi(du["danh_muc"], "dl")
-    cl = bao_cao_chat_luong(du["stock"][du["stock"]["symbol"].isin(d["symbol"])], du["lich"])
+    from src.data.phien_thieu import doc_ket_qua
+    conn = storage.ket_noi()
+    try:
+        pt = doc_ket_qua(conn)
+    finally:
+        conn.close()
+    cl = bao_cao_chat_luong(du["stock"][du["stock"]["symbol"].isin(d["symbol"])], du["lich"], pt)
     dm = du["danh_muc"]
+    tong = (lambda c: int(cl[c].sum()) if not cl.empty else 0)
     html_md(ui.hang_kpi([ui.kpi("Số mã HOSE", f"{len(dm)}", f"VN30 {int(dm['la_vn30'].sum())} · ngoài VN30 "
                                                           f"{int((~dm['la_vn30']).sum())}"),
-                         ui.kpi("Số mã có dữ liệu ngày", f"{du['stock']['symbol'].nunique()}"),
-                         ui.kpi("Số phiên (lịch sàn)", f"{len(du['lich'])}"), ui.kpi("Phiên mới nhất", du["lich"][-1]),
-                         ui.kpi("Phiên thiếu trong bộ lọc", f"{int(cl['Phiên thiếu (so với lịch sàn)'].sum()) if not cl.empty else 0}")]))
+                         ui.kpi("Số phiên (lịch sàn)", f"{len(du['lich'])}", f"phiên mới nhất {du['lich'][-1]}"),
+                         ui.kpi("Phiên mã không giao dịch", f"{tong('Trong đó: không giao dịch')}",
+                                "SSI không có giao dịch của mã (không phải mất dữ liệu)"),
+                         ui.kpi("Phiên SSI thiếu số liệu", f"{tong('Trong đó: SSI thiếu số liệu')}",
+                                "nến ngày có giao dịch nhưng không có số liệu ngày"),
+                         ui.kpi("Phiên chưa kiểm tra", f"{tong('Trong đó: chưa kiểm tra')}",
+                                "web tự kiểm tra sau mỗi lần cập nhật"),
+                         ui.kpi("Phiên thiếu khối ngoại", f"{tong('Thiếu khối ngoại (SSI để trống)')}",
+                                f"trên {tong('Số phiên')} phiên có giao dịch")]))
+    st.markdown("""
+**Vì sao một mã có phiên không có dữ liệu?** Lịch sàn là các ngày HOSE có họp. Mỗi phiên một mã không có dữ liệu ngày được
+hỏi lại SSI: tải lại số liệu ngày (có thì tải bù) và đối chiếu nến ngày của SSI. Phiên SSI không có giao dịch nào của mã
+được ghi là **không giao dịch**. Nguyên nhân có thể là không có lệnh khớp (mã ít thanh khoản), mã bị tạm ngừng hoặc
+đình chỉ giao dịch, hoặc chuyển sàn (ví dụ MCH: phiên cuối trên UPCoM 17/12/2025, phiên đầu trên HOSE 25/12/2025, nên
+thiếu đúng 5 phiên). SSI không cho biết nguyên nhân từng phiên, nên web chỉ mô tả (phiên lẻ, ngừng liên tục, không giao
+dịch đến nay), không đoán. Phiên không giao dịch không được điền số: lợi suất qua khoảng trống để trống, tiêu chí thiếu
+số phiên tối thiểu thì không chấm.
+
+**Vì sao thiếu số liệu khối ngoại?** Ở các phiên này SSI vẫn trả dòng số liệu ngày (có giá, khối lượng) nhưng để trống
+mọi trường khối ngoại, kể cả room còn lại và tổng room, chủ yếu ở mã vốn hóa nhỏ. Vì room cũng trống nên web không coi
+là "khối ngoại không giao dịch" (bằng 0) mà để trống: mã thiếu số liệu này được chấm trên 3 tiêu chí còn lại, có ghi chú
+ở trang Chấm điểm. Đây là giới hạn của nguồn SSI, web không tự điền.
+""")
     bang(cl)
     st.markdown("""
 **Bất thường đã phát hiện và cách xử lý**
 - Giá lịch sử là giá đã điều chỉnh (có số lẻ) còn khối lượng/giá trị là số thực tế: lợi suất tính từ giá đóng cửa, thanh khoản tính bằng giá trị (VND).
 - Room ngoại: tổng room bằng 0 hoặc room còn lại âm (khối ngoại sở hữu vượt giới hạn) → coi là hết room, có cảnh báo.
-- Mã thiếu phiên liên tiếp: lợi suất phiên ngay sau khoảng trống để trống; phiên không khớp lệnh tính giá trị giao dịch bằng 0 khi tính thanh khoản bình quân.
+- Mã có phiên không giao dịch: lợi suất phiên ngay sau khoảng trống để trống; phiên không giao dịch tính giá trị giao dịch bằng 0 khi tính thanh khoản bình quân.
 - Mã niêm yết sau đầu kỳ: không chấm điểm khi chưa đủ số phiên tối thiểu.
 - Tổng hợp sàn: giá trị mua/bán của khối ngoại luôn bằng 0 dù khối lượng > 0 → chỉ dùng giá trị ròng.
 - Sự kiện quyền làm giá điều chỉnh đổi gốc: web tự phát hiện và tải lại cả chuỗi giá của mã đó.
