@@ -41,6 +41,18 @@ from src.finance.scoring import bang_xep_hang, giai_thich, them_hang_nganh
 st.set_page_config(page_title="Smart Screener · HOSE", page_icon="📊", layout="wide",
                    initial_sidebar_state="collapsed")
 load_dotenv()
+
+
+def doc_bi_mat(ten: str) -> str:
+    """Key SSI: biến môi trường (file .env trên máy cá nhân) hoặc Secrets của máy chủ Streamlit (bản web công khai).
+    Không bao giờ ghi trong mã nguồn."""
+    gia_tri = os.getenv(ten, "")
+    if not gia_tri:
+        try:
+            gia_tri = str(st.secrets.get(ten, "") or "")
+        except Exception:                       # không có file secrets (chạy trên máy cá nhân): bình thường
+            gia_tri = ""
+    return gia_tri.strip()
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
 S1, S2, S3 = ui.SERIES
@@ -427,14 +439,14 @@ def khoi_tao_phien():
     ss.setdefault("cai_dat", {"bo_trong_so": "Cân bằng", "tuy_chinh": dict(config.BO_TRONG_SO["Cân bằng"]),
                               "theo_doi": [], "nguong_adtv_ty": config.NGUONG_ADTV_TOI_THIEU / 1e9})
     ss.setdefault("loc", {"nganh": [], "nhom": "Toàn HOSE", "thanh_khoan": "Mọi mức", "theo_doi": False})
-    ss.setdefault("key", os.getenv("SSI_API_KEY", ""))
-    ss.setdefault("secret", os.getenv("SSI_API_SECRET", ""))
+    ss.setdefault("key", doc_bi_mat("SSI_API_KEY"))
+    ss.setdefault("secret", doc_bi_mat("SSI_API_SECRET"))
     ss.setdefault("lan_cap_nhat_da_thay", 0)
 
 
 @st.cache_resource(show_spinner=False)
 def dich_vu(key, secret):
-    dv = DichVuNen(key, secret, os.getenv("SSI_CLIENT_ID", ""))
+    dv = DichVuNen(key, secret, doc_bi_mat("SSI_CLIENT_ID"))
     dv.bat_dau()
     return dv
 
@@ -2408,8 +2420,9 @@ def trang_tai_khoan(du):
 
     st.divider()
     st.markdown("**Kết nối SSI (dữ liệu trực tiếp)**")
-    if os.getenv("SSI_API_KEY"):
-        st.caption("Đang dùng key trong file .env trên máy này.")
+    if doc_bi_mat("SSI_API_KEY"):
+        st.caption("Đã kết nối bằng key cấu hình sẵn (file .env trên máy cá nhân, hoặc Secrets của máy chủ ở bản web "
+                   "công khai). Key không nằm trong mã nguồn và không hiển thị trên web.")
     else:
         st.caption("Nhập API Key/Secret tạo tại developers.ssi.com.vn (chỉ cần quyền dữ liệu). "
                    "Key chỉ giữ trong bộ nhớ khi web đang mở, không lưu xuống ổ đĩa.")
