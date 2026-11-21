@@ -1,5 +1,5 @@
 # TỰ ĐỘNG mỗi ngày giao dịch, trên máy chủ GitHub (không cần mở máy cá nhân, không cần mở web):
-# ghi sổ lệnh toàn sàn HOSE + HNX + UPCoM qua WebSocket SSI đến 15:00, xuất sổ lệnh cuối phiên ra
+# ghi sổ lệnh toàn sàn HOSE qua WebSocket SSI đến 15:00, xuất sổ lệnh cuối phiên ra
 # data_sample/so_lenh_cuoi_phien.db.gz rồi commit vào kho. Ai tải dự án về và mở web ngoài giờ giao dịch sẽ thấy
 # bảng giá có sổ lệnh của phiên gần nhất. Key SSI lấy từ GitHub Secrets, không nằm trong mã nguồn.
 name: Ghi so lenh cuoi phien

@@ -1,4 +1,4 @@
-"""Bảng chỉ số kiểu bảng điện (VNINDEX, VN30, HNX30, VNXALL, HNX-Index, UPCoM-Index).
+"""Bảng chỉ số kiểu bảng điện: VNINDEX (đại diện toàn sàn HOSE) và VN30 (rổ 30 mã lớn nhất HOSE).
 
 Nguồn: REST GET /data/ohlc (nến ngày + nến 1 phút của chính mã chỉ số). Trong giờ giao dịch, web gọi lại mỗi
 60 giây nên biểu đồ chỉ số trễ tối đa khoảng 1 phút; ngoài giờ hiển thị phiên gần nhất đến lúc đóng cửa.
@@ -20,11 +20,8 @@ log = logging.getLogger("chi_so")
 CHI_SO = [
     ("VNINDEX", "HOSE", ["VNINDEX", "VNIndex"]),
     ("VN30", None, ["VN30"]),
-    ("HNX30", None, ["HNX30"]),
-    ("VNXALL", None, ["VNXALL", "VNXALLSHARE", "VNXAllShare"]),
-    ("HNXINDEX", "HNX", ["HNXIndex", "HNXINDEX", "HNX"]),
-    ("UPCOM", "UPCOM", ["HNXUpcomIndex", "HNXUPCOMINDEX", "UPCOMINDEX", "UpcomIndex", "UPCOM"]),
 ]
+TEN_CHI_SO = [c[0] for c in CHI_SO]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chi_so_ma (ten TEXT PRIMARY KEY, ma_ssi TEXT);
@@ -128,30 +125,39 @@ def cap_nhat_chi_so(client, conn, ngay_phut: str, tu_ngay: str, den_ngay: str, l
     return kq
 
 
-def doc_bang_chi_so(conn) -> dict:
-    """{ten: {'ngay': DataFrame nến ngày, 'phut': DataFrame nến phút của ngày mới nhất}}."""
+def doc_bang_chi_so(conn, ngay: str = None, den_phut: str = None) -> dict:
+    """{ten: {'ngay': DataFrame nến ngày, 'phut': DataFrame nến phút}}.
+    Mặc định: nến phút của ngày mới nhất có dữ liệu (bảng chỉ số real-time). Truyền `ngay` (YYYY-MM-DD) và `den_phut`
+    (HH:MM) để lấy trạng thái tại một mốc chốt, ví dụ hết phiên sáng (11:30) cho trang Tổng quan."""
     tao_bang(conn)
-    ngay = pd.read_sql_query("SELECT * FROM index_day ORDER BY trading_date", conn)
-    phut = pd.read_sql_query("SELECT * FROM index_minute ORDER BY minute", conn)
+    ngay_df = pd.read_sql_query("SELECT * FROM index_day ORDER BY trading_date", conn)
+    if ngay:
+        phut = pd.read_sql_query("SELECT * FROM index_minute WHERE minute >= ? AND minute <= ? ORDER BY minute", conn,
+                                 params=[ngay, f"{ngay}T{den_phut or '23:59'}"])
+    else:
+        phut = pd.read_sql_query("SELECT * FROM index_minute ORDER BY minute", conn)
     kq = {}
     for ten, _, _ in CHI_SO:
-        d = ngay[ngay["ten"] == ten]
+        d = ngay_df[ngay_df["ten"] == ten]
         p = phut[phut["ten"] == ten]
         if not p.empty:
-            p = p[p["minute"].str[:10] == p["minute"].str[:10].max()].copy()
+            p = p[p["minute"].str[:10] == (ngay or p["minute"].str[:10].max())].copy()
             p["ts"] = pd.to_datetime(p["minute"])
+        if ngay:
+            d = d[d["trading_date"] <= ngay]
         kq[ten] = {"ngay": d.reset_index(drop=True), "phut": p.reset_index(drop=True)}
     return kq
 
 
-def tom_tat_chi_so(d: pd.DataFrame, p: pd.DataFrame) -> dict:
-    """Điểm hiện tại, thay đổi so với tham chiếu (đóng cửa phiên trước), KL, GT của phiên mới nhất."""
+def tom_tat_chi_so(d: pd.DataFrame, p: pd.DataFrame, chi_dung_phut: bool = False) -> dict:
+    """Điểm hiện tại, thay đổi so với tham chiếu (đóng cửa phiên trước), KL, GT của phiên mới nhất.
+    chi_dung_phut=True: KL/GT cộng từ nến phút (dùng cho mốc giữa phiên, khi dòng nến ngày còn đang chạy)."""
     if d.empty and p.empty:
         return {}
     ngay_moi = p["minute"].str[:10].max() if not p.empty else d["trading_date"].max()
     truoc = d[d["trading_date"] < ngay_moi]
     tham_chieu = truoc["close"].iloc[-1] if not truoc.empty else np.nan
-    hom = d[d["trading_date"] == ngay_moi]
+    hom = d[d["trading_date"] == ngay_moi] if not chi_dung_phut else d.iloc[0:0]
     diem = p["close"].iloc[-1] if not p.empty else (hom["close"].iloc[-1] if not hom.empty else np.nan)
     kl = hom["volume"].iloc[-1] if not hom.empty and pd.notna(hom["volume"].iloc[-1]) else (
         p["volume"].sum() if not p.empty else np.nan)

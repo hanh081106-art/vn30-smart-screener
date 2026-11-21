@@ -2,8 +2,10 @@
 
 1. Cập nhật dữ liệu ngày: tải bổ sung các phiên còn thiếu (một lần khi khởi động, sau đó
    kiểm tra lại mỗi 30 phút; sau 15:05 tự lấy phiên vừa đóng cửa).
-2. Luồng WebSocket: trong giờ giao dịch (08:55-15:00, thứ Hai-thứ Sáu) tự kết nối, nhận và
-   LƯU sổ lệnh / lệnh khớp / room ngoại của rổ VN30; ngoài giờ tự ngắt; SDK tự kết nối lại khi rớt mạng.
+2. Luồng WebSocket: trong giờ giao dịch (08:55-15:00, thứ Hai-thứ Sáu) tự kết nối, nhận và LƯU nến phút, sổ lệnh,
+   room ngoại của mọi cổ phiếu HOSE (VN30 thêm sổ lệnh từng giây); ngoài giờ tự ngắt; SDK tự kết nối lại khi rớt mạng.
+3. Bảng chỉ số VNINDEX, VN30 (REST, mỗi 60 giây trong phiên) và nến 1 phút phiên sáng cho trang Tổng quan: sau 11:30,
+   mã nào chưa có nến phiên sáng (web mở muộn) thì lấy lại qua REST để chốt số liệu cuối phiên sáng.
 Trạng thái của từng dịch vụ được ghi vào dict để giao diện hiển thị (đang chạy / lỗi gì / lúc nào).
 """
 import logging
@@ -37,6 +39,8 @@ class DichVuNen:
         self.cap_nhat = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "phien_moi_nhat": None}
         self.stream = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "so_lan_ket_noi_lai": 0}
         self.chi_so = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None}
+        self._nen_sang_da_lay = None              # ngày đã lấy bù nến phiên sáng (một lần mỗi ngày)
+        self._dang_lay_nen_sang = False
         self.bo_ghi = None
         self.so_lan_cap_nhat_xong = 0          # giao diện dùng để biết khi nào cần tải lại dữ liệu
         self._dung = threading.Event()
@@ -121,10 +125,42 @@ class DichVuNen:
                 da_chay_lan_dau = True
             self._dung.wait(1800)
 
+    def _bo_sung_nen_sang(self, client):
+        """Sau 11:30 ngày giao dịch: lấy nến 1 phút PHIÊN SÁNG (REST) cho các mã chưa có (web mở muộn hoặc không mở
+        trong phiên sáng), để trang Tổng quan chốt được số liệu cuối phiên sáng. Một lần mỗi ngày; không đánh dấu
+        'đã lấy cả ngày' nên sau 15:00 vẫn lấy bổ sung phiên chiều."""
+        bay_gio = gio_vn()
+        hom_nay = bay_gio.strftime("%Y-%m-%d")
+        if bay_gio.weekday() >= 5 or bay_gio.time() < dtime(11, 31) or self._nen_sang_da_lay == hom_nay:
+            return
+        from src.data.nen_phut_rest import bo_sung_nen_phut, ma_can_bo_sung
+        conn_ngay = storage.ket_noi()
+        cac_ma = storage.doc_danh_sach_ma(conn_ngay, config.MA_TOAN_BO) or storage.doc_danh_sach_ma(conn_ngay)
+        gia = dict(conn_ngay.execute("SELECT symbol, close FROM stock_daily WHERE trading_date = "
+                                     "(SELECT MAX(trading_date) FROM stock_daily)").fetchall())
+        conn_ngay.close()
+        conn_i = ket_noi_intraday()
+        try:
+            can = ma_can_bo_sung(conn_i, hom_nay, cac_ma, den_phut="11:30")
+            if can:
+                self.chi_so["thong_bao"] = f"Đang lấy nến phiên sáng {hom_nay} cho {len(can)} mã"
+                bo_sung_nen_phut(client, conn_i, hom_nay, can, gia, den_phut="11:30")
+            self._nen_sang_da_lay = hom_nay
+        finally:
+            conn_i.close()
+
+    def _bo_sung_nen_sang_an_toan(self, client):
+        try:
+            self._bo_sung_nen_sang(client)
+        except Exception as e:                       # không để lỗi phụ làm hỏng các luồng khác
+            log.warning("Lấy nến phiên sáng lỗi: %s", e)
+        finally:
+            self._dang_lay_nen_sang = False
+
     # ---------- 3. Bảng chỉ số (REST, mỗi 60 giây trong phiên) ----------
     def _vong_chi_so(self):
-        """Nến ngày + nến 1 phút của VNINDEX, VN30, HNX30, VNXALL, HNX-Index, UPCoM-Index. Trong giờ giao dịch gọi lại
-        mỗi 60 giây (6 yêu cầu/phút); ngoài giờ cập nhật mỗi 15 phút để có trạng thái cuối phiên."""
+        """Nến ngày + nến 1 phút của VNINDEX và VN30. Trong giờ giao dịch gọi lại mỗi 60 giây; ngoài giờ cập nhật
+        mỗi 15 phút để có trạng thái cuối phiên. Sau 11:30 lấy bù nến phiên sáng của cổ phiếu (một lần mỗi ngày)."""
         from datetime import timedelta
         from src.data.chi_so import cap_nhat_chi_so
         from src.data.intraday import ket_noi_intraday
@@ -154,6 +190,9 @@ class DichVuNen:
                     conn.close()
                 self.chi_so.update(trang_thai="đã cập nhật", luc=gio_vn(),
                                    thong_bao=" · ".join(f"{k}: {v}" for k, v in kq.items()))
+                if not self._dang_lay_nen_sang:   # luồng riêng: không làm chậm vòng cập nhật chỉ số
+                    self._dang_lay_nen_sang = True
+                    threading.Thread(target=self._bo_sung_nen_sang_an_toan, args=(client,), daemon=True).start()
             except Exception as e:
                 log.warning("Bảng chỉ số lỗi: %s", e)
                 self.chi_so.update(trang_thai="lỗi", luc=gio_vn(), thong_bao=str(e)[:200])
@@ -189,7 +228,7 @@ class DichVuNen:
         if not vn30:
             raise RuntimeError("Chưa có danh sách VN30 trong cơ sở dữ liệu")
         conn = ket_noi_intraday()
-        self.bo_ghi = BoGhi(conn, ma_chi_tiet=vn30)
+        self.bo_ghi = BoGhi(conn, ma_chi_tiet=vn30, ma_hop_le=toan_bo)
         self.bo_ghi.bat_dau()
 
         def khi_doi_ket_noi(ev):

@@ -69,23 +69,14 @@ def test_bo_ghi_chong_trung_khi_ket_noi_lai():
     assert conn.execute("SELECT COUNT(*) FROM stream_events").fetchone()[0] >= 1
 
 
-def test_gop_nhieu_file_khong_trung(tmp_path):
-    import gop_du_lieu_trong_phien as g
-    a, b = tmp_path / "a.db", tmp_path / "b.db"
-    for f, msgs in [(a, [T_HPG, Q_FPT]), (b, [T_HPG])]:       # T_HPG có ở cả 2 file
-        conn = ket_noi_intraday(f)
-        bg = BoGhi(conn)
-        bg.bat_dau()
-        for m in msgs:
-            bg.nhan(m)
-        time.sleep(1.2)
-        bg.dung()
-        conn.close()
-    dich = ket_noi_intraday(tmp_path / "dich.db")
-    g.gop(a, dich)
-    g.gop(b, dich)
-    assert dich.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 1
-    assert dich.execute("SELECT COUNT(*) FROM quotes").fetchone()[0] == 1
+def test_bo_ghi_chi_ghi_co_phieu_trong_pham_vi():
+    """subscribe_board HOSE nhận cả chứng quyền/ETF: chỉ ghi các mã cổ phiếu trong danh sách."""
+    conn = ket_noi_intraday(":memory:")
+    bg = BoGhi(conn, ma_chi_tiet=set(), ma_hop_le={"HPG"})
+    bg.nhan(TradeMessage("2026/11/17 10:43:01", "HPG", 20950, 300, "B", 4_534_200))
+    bg.nhan(TradeMessage("2026/11/17 10:43:01", "CHPG2401", 1200, 300, "B", 5_000))
+    bg._ghi_lo()
+    assert [r[0] for r in conn.execute("SELECT DISTINCT symbol FROM trade_minute")] == ["HPG"]
 
 
 def test_nen_phut_va_chong_trung_theo_kl_luy_ke():
@@ -103,20 +94,6 @@ def test_nen_phut_va_chong_trung_theo_kl_luy_ke():
     assert conn.execute("SELECT volume FROM trade_minute WHERE minute='2026-11-17T10:44'").fetchone()[0] == 200
     # HPG không thuộc nhóm chi tiết -> không có trong bảng trades từng lệnh
     assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
-
-
-def test_gop_giu_ban_day_du_hon(tmp_path):
-    import gop_du_lieu_trong_phien as g
-    a, b = tmp_path / "a.db", tmp_path / "b.db"
-    for f, tv, vol in [(a, 1000, 50), (b, 1200, 70)]:
-        c = ket_noi_intraday(f)
-        c.execute("INSERT INTO trade_minute (symbol, minute, close, volume, total_volume) VALUES ('AAA', '2026-11-17T10:00', 1, ?, ?)", (vol, tv))
-        c.commit()
-        c.close()
-    dich = ket_noi_intraday(tmp_path / "d.db")
-    g.gop(b, dich)
-    g.gop(a, dich)                       # bản kém đầy đủ hơn gộp sau không được ghi đè
-    assert dich.execute("SELECT volume, total_volume FROM trade_minute").fetchone() == (70, 1200)
 
 
 @dataclass

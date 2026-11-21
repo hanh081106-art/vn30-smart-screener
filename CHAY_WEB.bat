@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
-title VN30 Smart Screener
+title Smart Screener HOSE
 cd /d "%~dp0"
 echo ================================================
-echo    VN30 Smart Screener - dang khoi dong
+echo    Smart Screener HOSE - dang khoi dong
 echo    Dung dong cua so nay khi dang dung web.
 echo ================================================
 where python >nul 2>nul

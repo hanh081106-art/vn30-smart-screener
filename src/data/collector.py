@@ -83,37 +83,6 @@ def lay_danh_sach_ma(client, conn, index_code: str = config.CHI_SO_MAC_DINH) -> 
     raise SSIAPIError(f"Không lấy được danh sách mã thành phần của {index_code} từ API.")
 
 
-def lay_cac_nhom_chi_so(client, conn, ma_hop_le: list = None) -> dict:
-    """Thành phần các nhóm chỉ số trong config.NHOM_CHI_SO (trừ VN30 đã lấy riêng), dùng làm bộ lọc trên web.
-    Nhóm nào lỗi hoặc số mã ngoài khoảng hợp lệ thì bỏ qua (dùng bản đã lưu nếu có) và ghi log; không dừng chương trình.
-    Kiểm tra thêm: ≥ 90% số mã phải thuộc danh sách toàn thị trường đã tải (tránh nhận nhầm danh sách khác)."""
-    ket_qua = {}
-    hop_le = set(ma_hop_le or [])
-    for ma_nhom, (_, it_nhat, nhieu_nhat) in config.NHOM_CHI_SO.items():
-        if ma_nhom == config.CHI_SO_MAC_DINH:
-            continue
-        try:
-            cac_dong = client.get("/data/securitiesByBoard", {"index": ma_nhom})
-        except SSIBlockedError:
-            raise
-        except SSIAPIError as e:
-            log.warning("Nhóm %s: securitiesByBoard lỗi: %s", ma_nhom, e)
-            cac_dong = []
-        cac_ma = sorted({(d.get("symbol") or "").strip().upper() for d in cac_dong} - {"", ma_nhom})
-        ty_le_khop = len(set(cac_ma) & hop_le) / len(cac_ma) if cac_ma and hop_le else 1.0
-        if it_nhat <= len(cac_ma) <= nhieu_nhat and ty_le_khop >= 0.9:
-            storage.luu_danh_sach_ma(conn, ma_nhom, cac_ma, {(d.get("symbol") or "").upper(): d for d in cac_dong})
-            log.info("Nhóm %s: %d mã", ma_nhom, len(cac_ma))
-            ket_qua[ma_nhom] = cac_ma
-        else:
-            log.warning("Nhóm %s: nhận %d mã (khớp danh sách toàn thị trường %.0f%%) -> không hợp lệ, bỏ qua",
-                        ma_nhom, len(cac_ma), ty_le_khop * 100)
-            da_luu = storage.doc_danh_sach_ma(conn, ma_nhom)
-            if da_luu:
-                ket_qua[ma_nhom] = da_luu
-    return ket_qua
-
-
 def thu_thap_chi_so(client, conn, tu: date, den: date,
                     index_code: str = config.CHI_SO_MAC_DINH) -> int:
     """Lịch sử của chính chỉ số (VN30) - dùng làm mốc so sánh (benchmark) trong backtest."""
@@ -127,8 +96,7 @@ def thu_thap_chi_so(client, conn, tu: date, den: date,
 
 
 def lay_danh_sach_toan_bo(client, conn) -> list:
-    """Toàn bộ cổ phiếu phổ thông (stockType = Stock, mã 3 ký tự) trên HOSE, HNX và UPCoM, kèm tên, ngành ICB, sàn.
-    Sàn nào lỗi thì bỏ qua sàn đó (ghi log), không làm mất các sàn khác."""
+    """Toàn bộ cổ phiếu phổ thông (stockType = Stock, mã 3 ký tự) trên HOSE, kèm tên, ngành ICB."""
     thong_tin = {}
     for san in config.SAN_PHAN_TICH:
         try:
@@ -254,7 +222,7 @@ def _lay_truong(d: dict, *goi_y):
 
 def thu_thap_master(client, conn, cac_ma: list) -> int:
     """Giá tham chiếu/trần/sàn chính thức (masterdata). KHÔNG bắt buộc: lỗi thì bảng giá dùng
-    giá trần/sàn tự tính (HOSE ±7%, HNX ±10%, UPCoM ±15%, ghi chú rõ trên web)."""
+    giá trần/sàn tự tính (HOSE ±7%, ghi chú rõ trên web)."""
     from src.data.cleaning import chuan_hoa_ngay, sang_so
     dong, tho = [], []
     for san in config.SAN_PHAN_TICH:
@@ -300,10 +268,10 @@ def cap_nhat_tang_dan(client, conn, tien_do=None) -> dict:
     vn30 = lay_danh_sach_ma(client, conn)
     try:
         cac_ma = lay_danh_sach_toan_bo(client, conn)
-    except SSIAPIError as e:                      # không lấy được danh sách 2 sàn: dùng danh sách đã lưu
+    except SSIAPIError as e:                      # không lấy được danh sách: dùng danh sách đã lưu
         log.warning("Không làm mới được danh sách toàn thị trường: %s", e)
         cac_ma = storage.doc_danh_sach_ma(conn, config.MA_TOAN_BO) or vn30
-    lay_cac_nhom_chi_so(client, conn, cac_ma)
+    storage.chi_giu_hose(conn)                  # dữ liệu HNX/UPCoM của phiên bản trước (nếu còn) -> xóa
     thu_thap_gia(client, conn, cac_ma, tu, den, tu_ma_moi=doc_ngay(config.NGAY_BAT_DAU_LICH_SU), tien_do=tien_do)
     sua_lech_goc_dieu_chinh(client, conn, den)          # sự kiện quyền mới -> tải lại cả chuỗi cho cùng gốc
     for san in config.SAN_PHAN_TICH:

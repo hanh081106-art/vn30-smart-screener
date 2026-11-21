@@ -174,13 +174,40 @@ def test_danh_sach_toan_bo_chi_lay_co_phieu_pho_thong():
 
     class K:
         def securities_by_board(self, board):
-            ds = [{"symbol": f"{'A' if board == 'HOSE' else 'B'}{i:02d}", "stockType": "Stock", "icbName": "Ngành X"} for i in range(60)]
+            assert board == "HOSE"                       # phạm vi sản phẩm: chỉ HOSE
+            ds = [{"symbol": f"{chr(65 + i // 26)}{chr(65 + i % 26)}X", "stockType": "Stock", "icbName": "Ngành X"} for i in range(120)]
             ds += [{"symbol": "E1VFVN30", "stockType": "ETF"}, {"symbol": "CFPT2401", "stockType": "CW"}]
             return ds
     conn = storage.ket_noi(":memory:")
     ma = collector.lay_danh_sach_toan_bo(K(), conn)
     assert len(ma) == 120 and "E1VFVN30" not in ma and "CFPT2401" not in ma
-    assert conn.execute("SELECT COUNT(DISTINCT board) FROM universe WHERE index_code = 'TOAN_BO'").fetchone()[0] == 2
+    assert conn.execute("SELECT DISTINCT board FROM universe WHERE index_code = 'TOAN_BO'").fetchall() == [("HOSE",)]
+
+
+def test_chi_giu_hose_xoa_du_lieu_hnx_upcom():
+    """CSDL của phiên bản cũ còn mã HNX/UPCoM và các rổ chỉ số không dùng -> xóa; mã HOSE giữ nguyên."""
+    conn = storage.ket_noi(":memory:")
+    hose = [f"H{i:02d}" for i in range(25)]
+    storage.luu_danh_sach_ma(conn, "TOAN_BO", hose + ["NNN", "UUU"],
+                             {**{m: {"board": "HOSE"} for m in hose}, "NNN": {"board": "HNX"}, "UUU": {"board": "UPCOM"}})
+    storage.luu_danh_sach_ma(conn, "VN30", hose[:5], {m: {"board": "HOSE"} for m in hose[:5]})
+    storage.luu_danh_sach_ma(conn, "HNX30", ["NNN"], {"NNN": {"board": "HNX"}})
+    for m in hose + ["NNN", "UUU"]:
+        conn.execute("INSERT INTO stock_daily (symbol, trading_date, close) VALUES (?, '2026-11-16', 10)", [m])
+    for b in ("HOSE", "HNX", "UPCOM"):
+        conn.execute("INSERT INTO market_daily (board, trading_date) VALUES (?, '2026-11-16')", [b])
+    assert storage.chi_giu_hose(conn) > 0
+    assert {r[0] for r in conn.execute("SELECT DISTINCT symbol FROM stock_daily")} == set(hose)
+    assert {r[0] for r in conn.execute("SELECT DISTINCT board FROM market_daily")} == {"HOSE"}
+    assert {r[0] for r in conn.execute("SELECT DISTINCT index_code FROM universe")} == {"TOAN_BO", "VN30"}
+    assert storage.chi_giu_hose(conn) == 0                       # chạy lại không còn gì để xóa
+
+
+def test_khong_xoa_khi_chua_co_danh_sach_hose():
+    conn = storage.ket_noi(":memory:")
+    conn.execute("INSERT INTO stock_daily (symbol, trading_date, close) VALUES ('FPT', '2026-11-16', 10)")
+    assert storage.chi_giu_hose(conn) == 0
+    assert conn.execute("SELECT COUNT(*) FROM stock_daily").fetchone()[0] == 1
 
 
 def test_tai_tiep_khong_tai_lai_phan_da_co():

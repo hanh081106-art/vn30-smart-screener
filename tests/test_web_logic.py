@@ -134,9 +134,71 @@ def test_thi_truong_trong_phien_khong_noi_suy_va_dem_dung():
     assert v.loc[pd.Timestamp("2026-11-17 09:17"), "binh_quan_pct"] == pytest.approx((20 - 5) / 2)
 
 
-def test_tran_san_hnx():
-    assert rt.gia_tran_san(25_000, "HNX") == (27_500, 22_500)
-    assert rt.gia_tran_san(12_350, "HNX") == (13_500, 11_200)   # 13.585 -> 13.500 ; 11.115 -> 11.200
+def test_tran_san_hose_theo_buoc_gia():
+    assert rt.gia_tran_san(25_000) == (26_750, 23_250)
+    assert rt.gia_tran_san(12_350) == (13_200, 11_500)   # 13.214,5 -> 13.200 (bước 50) ; 11.485,5 -> 11.500
+    assert rt.gia_tran_san(9_000) == (9_630, 8_370)      # dưới 10.000 đ: bước 10 đ
+
+
+def _moc(gio, ngay_ct, co=lambda n, d: False):
+    from src.finance.moc_phien import xac_dinh_moc
+    return xac_dinh_moc(gio, ngay_ct, co)
+
+
+def test_moc_tong_quan_theo_gio():
+    """Trước 11:30: cuối ngày giao dịch trước; 11:30-15:00: cuối phiên sáng; từ 15:00: cuối ngày."""
+    ct = ["2026-11-19", "2026-11-20"]
+    co = lambda n, d: n == "2026-11-23"                   # đã có nến phút ngày 23/11 (cả sáng và chiều)
+    m = _moc(datetime(2026, 11, 23, 9, 30), ct, co)
+    assert (m["ngay"], m["loai"], m["nguon"]) == ("2026-11-20", "ngay", "chinh_thuc") and m["ghi_chu"] == ""
+    assert m["ke_tiep"] == datetime(2026, 11, 23, 11, 30)
+    m = _moc(datetime(2026, 11, 23, 11, 30), ct, co)
+    assert (m["ngay"], m["loai"], m["den_phut"]) == ("2026-11-23", "sang", "11:30")
+    assert m["ke_tiep"] == datetime(2026, 11, 23, 15, 0)
+    m = _moc(datetime(2026, 11, 23, 14, 59), ct, co)
+    assert m["loai"] == "sang"                           # phiên chiều vẫn giữ mốc cuối phiên sáng
+    m = _moc(datetime(2026, 11, 23, 15, 0), ct + ["2026-11-23"], co)
+    assert (m["ngay"], m["loai"], m["nguon"]) == ("2026-11-23", "ngay", "chinh_thuc")
+    assert m["ke_tiep"] == datetime(2026, 11, 24, 11, 30)
+
+
+def test_moc_cuoi_tuan_va_thieu_du_lieu():
+    ct = ["2026-11-18", "2026-11-19", "2026-11-20"]
+    m = _moc(datetime(2026, 11, 21, 10, 0), ct)          # thứ Bảy -> cuối ngày thứ Sáu
+    assert (m["ngay"], m["loai"]) == ("2026-11-20", "ngay") and m["ke_tiep"] == datetime(2026, 11, 23, 11, 30)
+    m = _moc(datetime(2026, 11, 23, 9, 0), ct)           # thứ Hai sáng -> thứ Sáu
+    assert m["ngay"] == "2026-11-20"
+    # 12:00 thứ Hai nhưng chưa có nến phiên sáng (đang tải / nghỉ lễ) -> lùi về phiên chính thức gần nhất, có ghi chú
+    m = _moc(datetime(2026, 11, 23, 12, 0), ct)
+    assert (m["ngay"], m["loai"]) == ("2026-11-20", "ngay") and "phiên sáng" in m["ghi_chu"]
+    # sau 15:00, chưa có số chính thức nhưng có nến phút cả ngày -> tạm tính từ nến phút
+    m = _moc(datetime(2026, 11, 23, 15, 10), ct, lambda n, d: n == "2026-11-23")
+    assert (m["ngay"], m["nguon"]) == ("2026-11-23", "nen_phut") and "chưa có" in m["ghi_chu"]
+    # dữ liệu ngày đang tải dở (CSDL mới đến 18/11), thứ Bảy 21/11 -> hiện 18/11 và ghi rõ lý do
+    m = _moc(datetime(2026, 11, 21, 9, 40), ["2026-11-18"])
+    assert m["ngay"] == "2026-11-18" and "20/11/2026" in m["ghi_chu"]
+
+
+def test_ma_can_bo_sung_nen_sang_va_ca_ngay():
+    """Mốc 11:30: chỉ cần có nến từ đầu phiên. Cả ngày: cần cả nến cuối phiên (>= 14:29)."""
+    from src.data.intraday import ket_noi_intraday
+    from src.data.nen_phut_rest import ma_can_bo_sung
+    c = ket_noi_intraday(":memory:")
+    for ma, phut in [("AAA", "09:15"), ("AAA", "11:29"), ("BBB", "09:16"), ("BBB", "14:45"), ("CCC", "10:30")]:
+        c.execute("INSERT INTO trade_minute (symbol, minute, close) VALUES (?, ?, 1)", [ma, f"2026-11-23T{phut}"])
+    assert ma_can_bo_sung(c, "2026-11-23", ["AAA", "BBB", "CCC", "DDD"], den_phut="11:30") == ["CCC", "DDD"]
+    assert ma_can_bo_sung(c, "2026-11-23", ["AAA", "BBB", "CCC", "DDD"]) == ["AAA", "CCC", "DDD"]
+
+
+def test_anh_co_phieu_tai_moc():
+    """Trạng thái từng mã từ nến cuối: % so với tham chiếu, GT = KL lũy kế × giá bình quân, đếm trần/sàn."""
+    nc = pd.DataFrame({"symbol": ["AAA", "BBB", "CCC"], "close": [10_700.0, 9_300.0, 10_000.0],
+                       "total_volume": [1000.0, 2000.0, 500.0], "avg": [10_500.0, 9_500.0, 10_000.0]})
+    ref = pd.Series({"AAA": 10_000.0, "BBB": 10_000.0, "CCC": 10_000.0})
+    a = rt.anh_co_phieu(nc, ref, pd.DataFrame(columns=["ceil", "floor"]))
+    d = rt.dem_tang_giam(a)
+    assert (d["tang"], d["giam"], d["dung"], d["tran"], d["san"]) == (1, 1, 1, 1, 1)
+    assert a.loc["AAA", "gt"] == 10_500_000 and abs(a.loc["BBB", "doi"] + 0.07) < 1e-12
 
 
 def test_gt_luy_ke_dung_khi_bat_dau_ghi_giua_phien():

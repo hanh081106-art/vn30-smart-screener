@@ -92,21 +92,28 @@ def phan_tich_nen(cac_dong: list, gia_dong_cua_ngay: float = None, quy_doi: bool
     return n if giu_gia_tri else n.drop(columns=["value"])
 
 
-def ma_can_bo_sung(conn_i, ngay: str, cac_ma: list) -> list:
-    """Mã chưa có nến phút ngày đó, hoặc chỉ có một phần (bộ ghi bắt đầu sau 09:20). Mã đã lấy qua REST cho ngày đó
-    (bảng nen_rest_da_lay) thì không lấy lại - tránh gọi lại mãi các mã ít giao dịch có lệnh khớp đầu tiên sau 09:20."""
+def ma_can_bo_sung(conn_i, ngay: str, cac_ma: list, den_phut: str = None) -> list:
+    """Mã còn thiếu nến phút của ngày `ngay`.
+    - Cả ngày (den_phut=None): thiếu nếu chưa có nến từ đầu phiên (<= 09:20) HOẶC chưa có nến cuối phiên (>= 14:29),
+      ví dụ chỉ mới có nến phiên sáng. Mã đã lấy cả ngày qua REST (bảng nen_rest_da_lay) thì không lấy lại - tránh gọi
+      mãi các mã ít giao dịch.
+    - Đến một mốc giữa phiên (den_phut='11:30'): thiếu nếu chưa có nến từ đầu phiên."""
     conn_i.execute("CREATE TABLE IF NOT EXISTS nen_rest_da_lay (symbol TEXT, ngay TEXT, PRIMARY KEY (symbol, ngay))")
     da_lay = {r[0] for r in conn_i.execute("SELECT symbol FROM nen_rest_da_lay WHERE ngay = ?", [ngay])}
     cac_ma = [m for m in cac_ma if m not in da_lay]
-    co = pd.read_sql_query("SELECT symbol, MIN(minute) AS dau, COUNT(*) AS n FROM trade_minute "
+    co = pd.read_sql_query("SELECT symbol, MIN(minute) AS dau, MAX(minute) AS cuoi FROM trade_minute "
                            "WHERE minute >= ? AND minute < ? GROUP BY symbol", conn_i, params=[ngay, ngay + "T99"])
-    du = set(co.loc[co["dau"] <= ngay + "T09:20", "symbol"])
+    du = co["dau"] <= ngay + "T09:20"
+    if den_phut is None:
+        du &= co["cuoi"] >= ngay + "T14:29"
+    du = set(co.loc[du, "symbol"])
     return [m for m in cac_ma if m not in du]
 
 
 def bo_sung_nen_phut(client, conn_i, ngay: str, cac_ma: list, gia_dong_cua: dict = None, tien_do=None,
-                     in_mau: bool = False) -> dict:
-    """Lấy nến 1 phút ngày `ngay` (YYYY-MM-DD) cho các mã, ghi vào trade_minute (không ghi đè dữ liệu WebSocket)."""
+                     in_mau: bool = False, den_phut: str = None) -> dict:
+    """Lấy nến 1 phút ngày `ngay` (YYYY-MM-DD) cho các mã, ghi vào trade_minute (không ghi đè dữ liệu WebSocket).
+    den_phut (vd '11:30'): chỉ lấy đến mốc đó và KHÔNG đánh dấu 'đã lấy cả ngày' (sau phiên sẽ lấy bổ sung phần còn lại)."""
     from src.ssi_api.client import SSIAPIError, SSIBlockedError
     gia_dong_cua = gia_dong_cua or {}
     kq = {"so_ma": 0, "so_nen": 0, "khong_co": 0, "loi": 0, "khong_doc_duoc": 0}
@@ -136,12 +143,15 @@ def bo_sung_nen_phut(client, conn_i, ngay: str, cac_ma: list, gia_dong_cua: dict
             log.warning("%s: %d nến nhưng không đọc được thời điểm theo phút (mẫu: %s) -> không lưu", ma, len(tho), tho[0])
             continue
         n = n[n["minute"].str[:10] == ngay]
+        if den_phut:
+            n = n[n["minute"] <= f"{ngay}T{den_phut}"]
         n.insert(0, "symbol", ma)
         conn_i.executemany(f"INSERT OR IGNORE INTO trade_minute ({','.join(cot)}) VALUES ({','.join('?' * len(cot))})",
                            [tuple(None if (isinstance(v, float) and np.isnan(v)) else v for v in r)
                             for r in n[cot].itertuples(index=False)])
-        conn_i.execute("CREATE TABLE IF NOT EXISTS nen_rest_da_lay (symbol TEXT, ngay TEXT, PRIMARY KEY (symbol, ngay))")
-        conn_i.execute("INSERT OR IGNORE INTO nen_rest_da_lay VALUES (?, ?)", [ma, ngay])
+        if not den_phut:
+            conn_i.execute("CREATE TABLE IF NOT EXISTS nen_rest_da_lay (symbol TEXT, ngay TEXT, PRIMARY KEY (symbol, ngay))")
+            conn_i.execute("INSERT OR IGNORE INTO nen_rest_da_lay VALUES (?, ?)", [ma, ngay])
         conn_i.commit()
         kq["so_ma"] += 1
         kq["so_nen"] += len(n)

@@ -32,7 +32,7 @@ def main():
                              [ngay]).fetchall()
     conn.close()
     if not ngay_dong:
-        print(f"Không có dữ liệu ngày {ngay} trong CSDL. Hãy chạy: python cap_nhat_hang_ngay.py")
+        print(f"Không có dữ liệu ngày {ngay} trong CSDL. Hãy mở web (CHAY_WEB.bat) để web tự tải phiên còn thiếu.")
         sys.exit(1)
     gia = dict(ngay_dong)
     cac_ma = [m.strip().upper() for m in a.ma.split(",")] if a.ma else sorted(gia)
@@ -42,7 +42,7 @@ def main():
           f"(ước tính {len(can) * 0.45 / 60:.0f} phút).")
     bat_dau = time.time()
     client = tao_client_tu_env()
-    if not a.ma:                                   # bảng chỉ số (VNINDEX, VN30, HNX30, VNXALL, HNX, UPCoM)
+    if not a.ma:                                   # bảng chỉ số (VNINDEX, VN30)
         from datetime import datetime, timedelta
         from src.data.chi_so import cap_nhat_chi_so
         tu = (datetime.strptime(ngay, "%Y-%m-%d") - timedelta(days=30)).strftime("%Y-%m-%d")

@@ -1,4 +1,4 @@
-"""CHẠY TRONG GIỜ GIAO DỊCH: ghi dữ liệu WebSocket toàn sàn HOSE + HNX + UPCoM (nến phút, sổ lệnh, room ngoại);
+"""CHẠY TRONG GIỜ GIAO DỊCH: ghi dữ liệu WebSocket toàn sàn HOSE (nến phút, sổ lệnh, room ngoại);
 riêng rổ VN30 lưu thêm sổ lệnh từng giây và từng lệnh khớp (phục vụ kiểm định H1).
 
 Cách chạy (trước hoặc trong phiên, ví dụ 8h50):
@@ -44,7 +44,7 @@ def main():
         sys.exit(1)
 
     conn = ket_noi_intraday()
-    bo_ghi = BoGhi(conn, ma_chi_tiet=vn30)
+    bo_ghi = BoGhi(conn, ma_chi_tiet=vn30, ma_hop_le=toan_bo)
     bo_ghi.bat_dau()
 
     def khi_doi_ket_noi(ev):

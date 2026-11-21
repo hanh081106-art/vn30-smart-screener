@@ -1,7 +1,7 @@
 """Bộ ghi dữ liệu trong phiên từ WebSocket SSI -> data/intraday.db
 
 Đáp ứng yêu cầu đề (Mục 4): "ít nhất 01 luồng WebSocket có lưu trữ dữ liệu".
-Phạm vi: toàn bộ HOSE + HNX + UPCoM (subscribe_board). Để dung lượng hợp lý:
+Phạm vi: cổ phiếu phổ thông HOSE (subscribe_board HOSE, lọc bỏ chứng quyền/ETF). Để dung lượng hợp lý:
 - MỌI mã: nến 1 phút (trade_minute), sổ lệnh cuối mỗi phút (quote_minute), trạng thái mới nhất
   (quote_latest, room_latest) - đủ cho bảng giá và biểu đồ phút.
 - Rổ VN30: thêm sổ lệnh từng giây (quotes), từng lệnh khớp (trades), room (rooms) - phục vụ kiểm định H1
@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS room_latest (
 CREATE TABLE IF NOT EXISTS stream_events (
     recv_time TEXT, event TEXT, detail TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_trade_minute_phut ON trade_minute (minute);   -- đọc theo ngày / mốc giờ cho nhanh
 """
 
 
@@ -172,8 +173,10 @@ class BoGhi:
     và trạng thái mới nhất. Chống trùng lệnh khớp khi kết nối lại: KL lũy kế (total_volume) của một mã chỉ tăng,
     nên lệnh có KL lũy kế <= mức đã ghi nhận là lệnh trùng và bị bỏ qua khi cộng vào nến phút."""
 
-    def __init__(self, conn: sqlite3.Connection, ma_chi_tiet=None):
+    def __init__(self, conn: sqlite3.Connection, ma_chi_tiet=None, ma_hop_le=None):
         self.conn = conn
+        # ma_hop_le: chỉ ghi các mã này (cổ phiếu HOSE); None = ghi mọi mã nhận được
+        self.ma_hop_le = set(ma_hop_le) if ma_hop_le else None
         self.ma_chi_tiet = set(ma_chi_tiet) if ma_chi_tiet is not None else None   # None = chi tiết cho mọi mã
         self.hang_doi = queue.Queue()
         self.dem = {"quotes": 0, "trades": 0, "rooms": 0, "nen_phut": 0, "bo_qua": 0}
@@ -201,6 +204,8 @@ class BoGhi:
             return
         self.lan_cuoi_nhan = dong["recv_time"]
         ma, phut = dong["symbol"], phut_cua(dong["trading_time"])
+        if self.ma_hop_le is not None and ma not in self.ma_hop_le:
+            return                                       # chứng quyền, ETF... cùng sàn: không thuộc phạm vi
         with self._khoa:
             if bang == "quotes":
                 self._quote_latest[ma] = dong
@@ -331,13 +336,13 @@ def dung_bang_phut_tu_du_lieu_cu(conn) -> int:
 
 
 def dang_ky_toan_san(streaming, cac_ma_du_phong: list, ghi_su_kien=None) -> str:
-    """Đăng ký nhận dữ liệu toàn sàn HOSE + HNX + UPCoM. Cách 1: subscribe_board (đã kiểm chứng 17/11/2026).
+    """Đăng ký nhận dữ liệu toàn sàn HOSE. Cách 1: subscribe_board (đã kiểm chứng 17/11/2026).
     Nếu lỗi: đăng ký theo danh sách mã, mỗi lần 100 mã."""
     import time as _t
     try:
         from ssi_sdk.enums import Board
-        streaming.subscribe_board([Board.HOSE, Board.HNX, Board.UPCOM])
-        cach = "subscribe_board HOSE+HNX+UPCOM"
+        streaming.subscribe_board([Board.HOSE])
+        cach = "subscribe_board HOSE"
     except Exception as e:                      # noqa: BLE001 - mọi lỗi đều chuyển sang cách dự phòng
         for i in range(0, len(cac_ma_du_phong), 100):
             streaming.subscribe_symbol(cac_ma_du_phong[i:i + 100])
@@ -346,3 +351,28 @@ def dang_ky_toan_san(streaming, cac_ma_du_phong: list, ghi_su_kien=None) -> str:
     if ghi_su_kien:
         ghi_su_kien("subscribe", cach)
     return cach
+
+
+def chi_giu_ma(conn, cac_ma, cac_chi_so) -> int:
+    """Xóa dữ liệu trong phiên của mã/chỉ số ngoài phạm vi (HNX, UPCoM của phiên bản trước). Không làm gì nếu danh
+    sách mã quá ngắn (chưa tải danh sách, tránh xóa nhầm)."""
+    cac_ma = set(cac_ma or [])
+    if len(cac_ma) < 20:
+        return 0
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS _giu (symbol TEXT PRIMARY KEY)")
+    conn.execute("DELETE FROM _giu")
+    conn.executemany("INSERT OR IGNORE INTO _giu VALUES (?)", [(m,) for m in cac_ma])
+    co_bang = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    xoa = 0
+    for bang in ("quotes", "trades", "rooms", "quote_latest", "quote_minute", "trade_minute", "room_latest",
+                 "nen_rest_da_lay"):
+        if bang in co_bang:
+            xoa += conn.execute(f"DELETE FROM {bang} WHERE symbol NOT IN (SELECT symbol FROM _giu)").rowcount
+    ds = ",".join("?" * len(cac_chi_so))
+    for bang in ("index_day", "index_minute", "chi_so_ma"):
+        if bang in co_bang:
+            xoa += conn.execute(f"DELETE FROM {bang} WHERE ten NOT IN ({ds})", list(cac_chi_so)).rowcount
+    conn.commit()
+    if xoa:
+        conn.execute("VACUUM")
+    return xoa

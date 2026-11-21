@@ -193,14 +193,12 @@ def kiem_dinh_h1(quotes: pd.DataFrame) -> dict:
 
 # ---------------- Bảng giá & chuỗi trong phiên (toàn thị trường) ----------------
 def buoc_gia(gia: float, san: str = "HOSE") -> int:
-    """Bước giá cổ phiếu. HOSE: < 10.000 đ: 10 đ; 10.000-49.950 đ: 50 đ; >= 50.000 đ: 100 đ. HNX, UPCoM: 100 đ."""
-    if san in ("HNX", "UPCOM"):
-        return 100
+    """Bước giá cổ phiếu HOSE (Quy chế giao dịch): < 10.000 đ: 10 đ; 10.000-49.950 đ: 50 đ; >= 50.000 đ: 100 đ."""
     return 10 if gia < 10_000 else (50 if gia < 50_000 else 100)
 
 
 def gia_tran_san(tham_chieu: float, san: str = "HOSE") -> tuple:
-    """Giá trần/sàn theo biên độ của sàn (HOSE ±7%, HNX ±10%, UPCoM ±15%): trần làm tròn XUỐNG, sàn làm tròn LÊN theo bước giá.
+    """Giá trần/sàn theo biên độ HOSE ±7%: trần làm tròn XUỐNG, sàn làm tròn LÊN theo bước giá.
     Chỉ dùng khi không có masterdata; ngày giao dịch không hưởng quyền giá tham chiếu khác giá đóng cửa."""
     if tham_chieu is None or pd.isna(tham_chieu) or tham_chieu <= 0:
         return np.nan, np.nan
@@ -417,13 +415,54 @@ def nguong_obi_thong_ke(conn, phan_vi: float = 0.8) -> float:
     return float(them_chi_so_so_lenh(q)["obi"].abs().quantile(phan_vi))
 
 
-def doc_nen_cuoi_moi_ma(conn, ngay: str) -> pd.DataFrame:
-    """Chỉ nến phút MỚI NHẤT của mỗi mã trong ngày (cho bảng giá làm mới liên tục, đọc nhẹ)."""
+def doc_nen_cuoi_moi_ma(conn, ngay: str, den_phut: str = None) -> pd.DataFrame:
+    """Chỉ nến phút MỚI NHẤT của mỗi mã trong ngày (cho bảng giá làm mới liên tục, đọc nhẹ). den_phut (HH:MM): nến
+    cuối cùng không muộn hơn mốc đó (vd 11:30 = trạng thái cuối phiên sáng)."""
+    den = f"{ngay}T{den_phut}" if den_phut else ngay + "T99"
     n = pd.read_sql_query("""
         SELECT t.* FROM trade_minute t
         JOIN (SELECT symbol, MAX(minute) AS mm FROM trade_minute
-              WHERE minute >= ? AND minute < ? GROUP BY symbol) m
-          ON t.symbol = m.symbol AND t.minute = m.mm""", conn, params=[ngay, ngay + "T99"])
+              WHERE minute >= ? AND minute <= ? GROUP BY symbol) m
+          ON t.symbol = m.symbol AND t.minute = m.mm""", conn, params=[ngay, den])
     if not n.empty:
         n["ts"] = pd.to_datetime(n["minute"])
     return n
+
+
+def anh_co_phieu(nen_cuoi: pd.DataFrame, tham_chieu: pd.Series, tran_san: pd.DataFrame) -> pd.DataFrame:
+    """Trạng thái từng mã tại một thời điểm, từ nến phút cuối cùng của mỗi mã: giá, % so với tham chiếu, KL và GT
+    lũy kế (KL lũy kế x giá bình quân trong ngày), chạm trần/sàn."""
+    if nen_cuoi.empty:
+        return pd.DataFrame(columns=["gia", "ref", "doi", "kl", "gt", "tran", "san"])
+    c = nen_cuoi.set_index("symbol")
+    return _hoan_thien_anh(pd.DataFrame({"gia": c["close"], "kl": c["total_volume"],
+                                         "gt": c["total_volume"] * c["avg"]}), tham_chieu, tran_san)
+
+
+def anh_co_phieu_cuoi_ngay(stock_ngay: pd.DataFrame, tham_chieu: pd.Series, tran_san: pd.DataFrame) -> pd.DataFrame:
+    """Như anh_co_phieu nhưng từ số liệu cuối ngày chính thức (securitiesSummary): đóng cửa, KL, GT khớp lệnh."""
+    if stock_ngay.empty:
+        return pd.DataFrame(columns=["gia", "ref", "doi", "kl", "gt", "tran", "san"])
+    c = stock_ngay.set_index("symbol")
+    c = c[c["match_volume"].fillna(0) > 0]
+    return _hoan_thien_anh(pd.DataFrame({"gia": c["close"], "kl": c["match_volume"], "gt": c["match_value"],
+                                         "fnet": c["foreign_buy_value"] - c["foreign_sell_value"]}),
+                           tham_chieu, tran_san)
+
+
+def _hoan_thien_anh(a: pd.DataFrame, tham_chieu: pd.Series, tran_san: pd.DataFrame) -> pd.DataFrame:
+    a = a[a["gia"].notna() & (a["gia"] > 0)].copy()
+    a["ref"] = tham_chieu.reindex(a.index)
+    a["doi"] = a["gia"] / a["ref"] - 1
+    tran = tran_san["ceil"].reindex(a.index) if "ceil" in tran_san else pd.Series(np.nan, index=a.index)
+    san = tran_san["floor"].reindex(a.index) if "floor" in tran_san else pd.Series(np.nan, index=a.index)
+    for ma in a.index[tran.isna() | san.isna()]:          # thiếu masterdata -> tính theo biên độ, bước giá HOSE
+        tran[ma], san[ma] = gia_tran_san(a.at[ma, "ref"])
+    a["tran"], a["san"] = a["gia"] >= tran - 1e-6, a["gia"] <= san + 1e-6
+    return a
+
+
+def dem_tang_giam(anh: pd.DataFrame) -> dict:
+    d = anh["doi"].dropna()
+    return {"tang": int((d > 1e-9).sum()), "giam": int((d < -1e-9).sum()), "dung": int((d.abs() <= 1e-9).sum()),
+            "tran": int(anh["tran"].sum()), "san": int(anh["san"].sum()), "so_ma": int(len(d))}

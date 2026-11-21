@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS market_daily (
     PRIMARY KEY (board, trading_date)
 );
 CREATE TABLE IF NOT EXISTS universe (
-    index_code TEXT NOT NULL,            -- 'VN30' hoặc 'TOAN_BO' (toàn bộ HOSE + HNX)
+    index_code TEXT NOT NULL,            -- 'VN30' hoặc 'TOAN_BO' (toàn bộ cổ phiếu HOSE)
     symbol TEXT NOT NULL,
     company_name TEXT,
     icb_name TEXT,
@@ -124,6 +124,37 @@ def luu_danh_sach_ma(conn, index_code: str, cac_ma: list, thong_tin: dict = None
              "board": thong_tin.get(m, {}).get("board"),
              "updated_at": bay_gio} for m in cac_ma]
     return _ghi_nhieu(conn, "universe", dong)
+
+
+def ma_hose(conn) -> set:
+    """Tập mã cổ phiếu HOSE trong danh sách đã lưu (toàn sàn + rổ VN30)."""
+    return {r[0] for r in conn.execute(
+        "SELECT symbol FROM universe WHERE index_code IN (?, ?) AND COALESCE(board, 'HOSE') = 'HOSE'",
+        (config.MA_TOAN_BO, config.CHI_SO_MAC_DINH))}
+
+
+def chi_giu_hose(conn) -> int:
+    """Phạm vi sản phẩm chỉ còn HOSE: xóa dữ liệu HNX/UPCoM và các rổ chỉ số không dùng còn lại từ phiên bản trước
+    (giảm dung lượng, đọc và tính nhanh hơn). Không làm gì nếu chưa có danh sách mã HOSE (tránh xóa nhầm). Trả về số
+    dòng đã xóa; gọi lại nhiều lần không sao (lần sau không còn gì để xóa)."""
+    giu = ma_hose(conn)
+    if len(giu) < 20:
+        return 0
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS _giu (symbol TEXT PRIMARY KEY)")
+    conn.execute("DELETE FROM _giu")
+    conn.executemany("INSERT OR IGNORE INTO _giu VALUES (?)", [(m,) for m in giu])
+    xoa = 0
+    for sql in ("DELETE FROM universe WHERE index_code NOT IN (?, ?) OR COALESCE(board, 'HOSE') <> 'HOSE'",
+                "DELETE FROM stock_daily WHERE symbol NOT IN (SELECT symbol FROM _giu)",
+                "DELETE FROM master_daily WHERE symbol NOT IN (SELECT symbol FROM _giu)",
+                "DELETE FROM market_daily WHERE board <> ?"):
+        thamso = (config.MA_TOAN_BO, config.CHI_SO_MAC_DINH) if "universe" in sql else \
+            (config.SAN_MAC_DINH,) if "market_daily" in sql else ()
+        xoa += conn.execute(sql, thamso).rowcount
+    conn.commit()
+    if xoa:
+        conn.execute("VACUUM")                       # trả lại dung lượng ổ đĩa
+    return xoa
 
 
 def ghi_nhat_ky(conn, task: str, rows: int, status: str, note: str = "") -> None:

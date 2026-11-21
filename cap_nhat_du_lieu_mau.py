@@ -7,12 +7,14 @@ import shutil
 import sqlite3
 
 from src import config
+from src.data import storage
 
 thu_muc = config.GOC / "data_sample"
 thu_muc.mkdir(exist_ok=True)
 tam = thu_muc / "screener_tam.db"
 shutil.copy(config.DB_PATH, tam)
-c = sqlite3.connect(tam)
+c = storage.ket_noi(tam)
+storage.chi_giu_hose(c)                # chỉ giữ cổ phiếu HOSE (phạm vi sản phẩm)
 c.execute("VACUUM")
 so = c.execute("SELECT COUNT(DISTINCT symbol), COUNT(*), MIN(trading_date), MAX(trading_date) FROM stock_daily").fetchone()
 c.close()
@@ -63,6 +65,12 @@ if DB_INTRADAY.exists():
                 dem[bang] = f"bỏ qua ({e})"
         moi.commit()
     moi.execute("DETACH DATABASE goc")
+    from src.data.chi_so import TEN_CHI_SO
+    from src.data.intraday import chi_giu_ma
+    c = storage.ket_noi()
+    giu = storage.ma_hose(c)
+    c.close()
+    chi_giu_ma(moi, giu, TEN_CHI_SO)       # chỉ giữ cổ phiếu HOSE và hai chỉ số VNINDEX, VN30
     moi.execute("VACUUM")
     moi.close()
     with open(tam, "rb") as f_in, gzip.open(thu_muc / "trong_phien.db.gz", "wb", compresslevel=9) as f_out:

@@ -1,6 +1,6 @@
-"""Chạy kiểm định H2 và H3 theo kế hoạch đăng ký trước (docs/ke_hoach_kiem_dinh.md).
+"""Chạy các kiểm định trên hai nhóm: VN30 (H2, H3) và HOSE ngoài VN30 (H4a điểm số, H4b rủi ro).
     python chay_kiem_dinh.py
-Kết quả lưu vào ket_qua/."""
+Kết quả lưu vào ket_qua/. Trang Kiểm chứng trên web tính lại đúng các số này từ dữ liệu mới nhất."""
 import pandas as pd
 
 from src import config
@@ -10,7 +10,7 @@ from src.analytics.pipeline import doc_du_lieu, tinh_toan
 from src.data import storage
 
 THU_MUC = config.GOC / "ket_qua"
-T_BONFERRONI = 2.69   # 7 giả thuyết (H1, H2, H3, H4a, H4b, H5a, H5b), α = 0,05/7
+T_BONFERRONI = 2.69   # hiệu chỉnh Bonferroni α = 0,05/7 (giữ ngưỡng nghiêm hơn mức cần)
 
 
 def danh_gia(ic: pd.Series, ten: str) -> dict:
@@ -25,7 +25,7 @@ def danh_gia(ic: pd.Series, ten: str) -> dict:
 def main():
     THU_MUC.mkdir(exist_ok=True)
     conn = storage.ket_noi()
-    du_lieu = doc_du_lieu(conn, "VN30")   # phạm vi đã đăng ký trước cho V1-H3
+    du_lieu = doc_du_lieu(conn, "VN30")   # nhóm VN30
     lich = du_lieu["lich"]
     tt = tinh_toan(du_lieu, config.BO_TRONG_SO["Cân bằng"])
     nt, kq = tt["nt"], tt["kq"]
@@ -59,7 +59,7 @@ def main():
           .loc[["mean", "min", "max"]].round(3).to_string())
 
     # ---------- H4: kiểm định ngoài mẫu theo mặt cắt (mã ngoài VN30) ----------
-    print("\n=========== H4: NGOÀI MẪU THEO MẶT CẮT (HOSE + HNX, TRỪ VN30) ===========")
+    print("\n=========== H4: NHÓM HOSE NGOÀI VN30 ===========")
     from src.analytics.evidence import bang_chung_h4
     du4 = doc_du_lieu(conn, "NGOAI_VN30")
     so_ma = du4["stock"]["symbol"].nunique()
@@ -80,45 +80,6 @@ def main():
         h4["chi_tiet_a"].to_csv(THU_MUC / "h4a_backtest.csv", index=False, encoding="utf-8-sig")
         h4["chi_tiet_b"].to_csv(THU_MUC / "h4b_rui_ro.csv", index=False, encoding="utf-8-sig")
 
-        # ---------- H5: UPCoM (đăng ký trước, docs/ke_hoach_kiem_dinh_H5_UPCOM.md) ----------
-        print("\n=========== H5: UPCoM (KẾ HOẠCH LẬP TRƯỚC KHI TẢI DỮ LIỆU UPCoM) ===========")
-        du_u = doc_du_lieu(conn, "UPCOM")
-        so_u = du_u["stock"]["symbol"].nunique()
-        if so_u < 50:
-            print(f" Chỉ có {so_u} mã UPCoM có dữ liệu -> chưa kiểm định được (chạy thu_thap_lich_su.py)")
-        else:
-            tt_u = tinh_toan(du_u, config.BO_TRONG_SO["Cân bằng"])
-            h5 = bang_chung_h4(tt_u["nt"], tt_u["kq"]["diem"], tt_u["bang"]["close"], du_u["lich"], so_u)
-            if h5.get("du_du_lieu"):
-                a, ac = h5["a"], h5["a_cuoi"]
-                print(f" {so_u} mã; {h5['so_ky_a']} kỳ có ≥ 10 mã đủ điều kiện; bình quân {h5['so_ma_tb_moi_ky']:.0f} mã/kỳ")
-                if h5["a_du"]:
-                    print(f" H5a  IC = {a['ic_tb']:+.3f}  t = {a['t_stat']:+.2f}  (1/3 cuối: {ac['ic_tb']:+.3f}, t = {ac['t_stat']:+.2f})"
-                          f"  -> {'ĐẠT' if h5['a_dat'] else 'KHÔNG ĐẠT'}"
-                          f"{' (đạt cả ngưỡng Bonferroni 2,69)' if h5['a_dat'] and a['t_stat'] >= 2.69 else ''}")
-                else:
-                    print(f" H5a  KHÔNG ĐỦ DỮ LIỆU ({h5['so_ky_a']} kỳ, cần ≥ 10 theo kế hoạch)")
-                b1, b2 = h5["b_dau"], h5["b_sau"]
-                print(f" H5b  IC 2/3 đầu = {b1['ic_tb']:+.3f} (t = {b1['t_stat']:+.1f}); 1/3 cuối = {b2['ic_tb']:+.3f} "
-                      f"(t = {b2['t_stat']:+.1f})  -> {'ĐẠT' if h5['b_dat'] else 'KHÔNG ĐẠT'}")
-                print(f"      Trùng nhóm 20% rủi ro nhất: {h5['trung_nhom']:.1f}/{h5['co_nhom']:.0f} mã (ngẫu nhiên ≈ {h5['ngau_nhien_nhom']:.1f})")
-
-        # ---------- Toàn thị trường (tổng hợp, mô tả - đúng điểm số trang Bộ lọc/Rủi ro hiển thị) ----------
-        print("\n=========== TOÀN THỊ TRƯỜNG (TỔNG HỢP, MÔ TẢ) ===========")
-        du_tb = doc_du_lieu(conn, config.MA_TOAN_BO)
-        so_tb = du_tb["stock"]["symbol"].nunique()
-        tt_tb = tinh_toan(du_tb, config.BO_TRONG_SO["Cân bằng"])
-        tb = bang_chung_h4(tt_tb["nt"], tt_tb["kq"]["diem"], tt_tb["bang"]["close"], du_tb["lich"], so_tb)
-        if tb.get("du_du_lieu"):
-            a, ac = tb["a"], tb["a_cuoi"]
-            print(f" {so_tb} mã; bình quân {tb['so_ma_tb_moi_ky']:.0f} mã đủ điều kiện mỗi kỳ")
-            print(f" Điểm 5 nhân tố: IC = {a['ic_tb']:+.3f}  t = {a['t_stat']:+.2f}  (1/3 cuối: {ac['ic_tb']:+.3f}, t = {ac['t_stat']:+.2f})")
-            print(f"      Nhóm 20% điểm cao − 20% thấp: {tb['chenh_nhom_tb'] * 100:+.2f}%/kỳ (t = {tb['chenh_nhom_t']:+.2f})")
-            b1, b2 = tb["b_dau"], tb["b_sau"]
-            print(f" Rủi ro: IC 2/3 đầu = {b1['ic_tb']:+.3f} (t = {b1['t_stat']:+.1f}); 1/3 cuối = {b2['ic_tb']:+.3f} (t = {b2['t_stat']:+.1f})")
-            print(f"      Trùng nhóm 20% rủi ro nhất: {tb['trung_nhom']:.1f}/{tb['co_nhom']:.0f} mã (ngẫu nhiên ≈ {tb['ngau_nhien_nhom']:.1f})")
-            tb["chi_tiet_a"].to_csv(THU_MUC / "toan_thi_truong_backtest.csv", index=False, encoding="utf-8-sig")
-            tb["chi_tiet_b"].to_csv(THU_MUC / "toan_thi_truong_rui_ro.csv", index=False, encoding="utf-8-sig")
     conn.close()
 
 
