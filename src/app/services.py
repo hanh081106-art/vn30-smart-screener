@@ -1,7 +1,8 @@
 """Dịch vụ chạy ngầm khi web mở (luồng riêng, không làm treo giao diện):
 
-1. Cập nhật dữ liệu ngày: tải bổ sung các phiên còn thiếu (một lần khi khởi động, sau đó
-   kiểm tra lại mỗi 30 phút; sau 15:05 tự lấy phiên vừa đóng cửa).
+1. Cập nhật dữ liệu ngày: CHỈ khi cần - còn thiếu phiên đã đóng cửa gần nhất, hoặc chưa làm mới lần nào sau khi
+   số liệu phiên đó chốt (17:00). Dữ liệu đã đủ (vd mở web cuối tuần, mở lại trong ngày) thì không tải gì. Gặp lỗi kết
+   nối thì tự thử lại sau 10, 20, 40 giây rồi mỗi 60 giây (không gọi dồn dập để tránh bị SSI chặn).
 2. Luồng WebSocket: trong giờ giao dịch (08:55-15:00, thứ Hai-thứ Sáu) tự kết nối, nhận và LƯU nến phút, sổ lệnh,
    room ngoại của mọi cổ phiếu HOSE (VN30 thêm sổ lệnh từng giây); ngoài giờ tự ngắt; SDK tự kết nối lại khi rớt mạng.
 3. Bảng chỉ số VNINDEX, VN30 (REST, mỗi 60 giây trong phiên) và nến 1 phút phiên sáng cho trang Tổng quan: sau 11:30,
@@ -28,6 +29,42 @@ def gio_vn() -> datetime:
     return datetime.now(VN_TZ).replace(tzinfo=None)
 
 
+GIO_CHOT_SO_LIEU = dtime(17, 0)       # sau giờ này coi số liệu cuối ngày của SSI đã chốt (làm mới lần cuối)
+GIO_COI_LA_NGHI = dtime(21, 0)        # đã thử sau giờ này mà SSI vẫn không có phiên -> coi là ngày nghỉ lễ
+CHO_THU_LAI = (10, 20, 40, 60)        # giây chờ trước lần thử lại thứ 1, 2, 3, 4+ sau lỗi kết nối
+
+
+def phien_du_kien(bay_gio: datetime):
+    """Phiên đã đóng cửa gần nhất theo lịch (thứ Hai - thứ Sáu; ngày lễ không biết trước)."""
+    from datetime import timedelta
+    d = bay_gio.date()
+    if not (d.weekday() < 5 and bay_gio.time() >= GIO_DONG_STREAM):
+        d -= timedelta(days=1)
+        while d.weekday() >= 5:
+            d -= timedelta(days=1)
+    return d
+
+
+def can_cap_nhat(bay_gio: datetime, phien_moi_nhat: str, lan_xong_cuoi: datetime) -> tuple:
+    """(có cần tải dữ liệu ngày không, lý do). phien_moi_nhat: phiên mới nhất trong CSDL; lan_xong_cuoi: lần cập nhật
+    thành công gần nhất (lưu trong CSDL nên giữ được qua các lần mở web)."""
+    if not phien_moi_nhat:
+        return True, "chưa có dữ liệu"
+    pdk = phien_du_kien(bay_gio)
+    moc_chot = datetime.combine(pdk, GIO_CHOT_SO_LIEU)
+    if phien_moi_nhat >= pdk.isoformat():
+        if lan_xong_cuoi and lan_xong_cuoi >= moc_chot:
+            return False, f"dữ liệu đã đủ tới phiên {phien_moi_nhat}"
+        if bay_gio >= moc_chot:
+            return True, "làm mới một lần sau khi số liệu phiên chốt"
+        return False, f"dữ liệu đã đủ tới phiên {phien_moi_nhat}"
+    if lan_xong_cuoi and lan_xong_cuoi >= datetime.combine(pdk, GIO_COI_LA_NGHI):
+        return False, f"SSI không có phiên {pdk.isoformat()} (ngày nghỉ); dữ liệu đến phiên {phien_moi_nhat}"
+    if lan_xong_cuoi and (bay_gio - lan_xong_cuoi).total_seconds() < 600:
+        return False, f"chờ SSI công bố phiên {pdk.isoformat()}"
+    return True, f"thiếu phiên {pdk.isoformat()}"
+
+
 def trong_gio_giao_dich(t: datetime = None) -> bool:
     t = t or gio_vn()
     return t.weekday() < 5 and GIO_MO_STREAM <= t.time() < GIO_DONG_STREAM
@@ -36,7 +73,8 @@ def trong_gio_giao_dich(t: datetime = None) -> bool:
 class DichVuNen:
     def __init__(self, api_key: str, api_secret: str, client_id: str = ""):
         self.api_key, self.api_secret, self.client_id = api_key, api_secret, client_id
-        self.cap_nhat = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "phien_moi_nhat": None}
+        self.cap_nhat = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "phien_moi_nhat": None,
+                         "du_lieu_du": False, "thu_lai_sau": None}
         self.stream = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None, "so_lan_ket_noi_lai": 0}
         self.chi_so = {"trang_thai": "chưa chạy", "thong_bao": "", "luc": None}
         self._nen_sang_da_lay = None              # ngày đã lấy bù nến phiên sáng (một lần mỗi ngày)
@@ -66,7 +104,9 @@ class DichVuNen:
             def tien_do(i, n):
                 self.cap_nhat["thong_bao"] = f"Đang cập nhật dữ liệu ngày: mã {i}/{n}"
             kq = collector.cap_nhat_tang_dan(client, conn, tien_do=tien_do)
+            storage.ghi_nhat_ky(conn, "cap_nhat_xong", 0, "OK", str(kq["phien_moi_nhat"]))
             self.cap_nhat.update(trang_thai="xong", luc=gio_vn(), phien_moi_nhat=kq["phien_moi_nhat"],
+                                 du_lieu_du=(kq["phien_moi_nhat"] or "") >= phien_du_kien(gio_vn()).isoformat(),
                                  thong_bao=f"Đã cập nhật đến phiên {kq['phien_moi_nhat']} "
                                            f"({client.so_lan_goi} yêu cầu tới SSI)")
             self.so_lan_cap_nhat_xong += 1
@@ -81,8 +121,10 @@ class DichVuNen:
                 tb = str(e)[:300]
             self.cap_nhat.update(trang_thai="lỗi", luc=gio_vn(), thong_bao=tb)
             storage.ghi_nhat_ky(conn, "web_cap_nhat", 0, "LOI", str(e))
+            return False
         finally:
             conn.close()
+        return True
 
     def _bo_sung_nen_phut(self, client, conn, ngay):
         """Sau khi có dữ liệu ngày của phiên mới nhất: lấy nến 1 phút (REST) cho các mã mà bộ ghi WebSocket chưa ghi
@@ -103,6 +145,8 @@ class DichVuNen:
                     self.cap_nhat["thong_bao"] = f"Đang lấy nến 1 phút phiên {ngay} từ SSI: mã {i}/{n}"
                 kq = bo_sung_nen_phut(client, conn_i, ngay, can, gia, tien_do=tien_do)
             finally:
+                from src.finance.du_bao import cap_nhat_tu_nen_phut
+                cap_nhat_tu_nen_phut(conn_i)          # tóm tắt nửa phiên cho trang Dự báo & rủi ro
                 conn_i.close()
             self.cap_nhat["thong_bao"] = (f"Đã cập nhật đến phiên {ngay}; bổ sung nến 1 phút cho {kq['so_ma']} mã "
                                           f"({client.so_lan_goi} yêu cầu tới SSI)")
@@ -111,19 +155,60 @@ class DichVuNen:
             log.warning("Bổ sung nến 1 phút lỗi: %s", e)
             self.cap_nhat["thong_bao"] += f" · không lấy được nến 1 phút: {str(e)[:120]}"
 
+    def _trang_thai_csdl(self):
+        conn = storage.ket_noi()
+        try:
+            moi = storage.ngay_moi_nhat_gia(conn)
+            r = conn.execute("SELECT MAX(run_at) FROM collection_log WHERE task = 'cap_nhat_xong' AND status = 'OK'"
+                             ).fetchone()[0]
+        finally:
+            conn.close()
+        lan = datetime.fromisoformat(r).replace(tzinfo=None) if r else None
+        return moi, lan
+
     def _vong_cap_nhat(self):
-        """Chạy khi mới mở web. Sau đó, mỗi ngày làm việc từ 15:05 đến 19:00, cứ 30 phút kiểm tra:
-        nếu cơ sở dữ liệu CHƯA có phiên hôm nay (SSI có thể công bố muộn) thì tải lại; có rồi thì thôi."""
-        da_chay_lan_dau = False
+        """Mỗi phút kiểm tra có CẦN tải dữ liệu ngày không (xem can_cap_nhat). Lỗi kết nối: thử lại sau 10, 20, 40 giây,
+        rồi mỗi 60 giây. Mỗi ngày giao dịch từ 08:30 lấy giá tham chiếu/trần/sàn chính thức của phiên (một lần)."""
+        so_lan_loi = 0
         while not self._dung.is_set():
-            bay_gio = gio_vn()
-            hom_nay = bay_gio.strftime("%Y-%m-%d")
-            sau_dong_cua = bay_gio.weekday() < 5 and dtime(15, 5) <= bay_gio.time() <= dtime(19, 0)
-            thieu_phien_hom_nay = (self.cap_nhat.get("phien_moi_nhat") or "") < hom_nay
-            if not da_chay_lan_dau or (sau_dong_cua and thieu_phien_hom_nay):
-                self.chay_cap_nhat_mot_lan()
-                da_chay_lan_dau = True
-            self._dung.wait(1800)
+            cho = 60
+            try:
+                moi, lan = self._trang_thai_csdl()
+                bay_gio = gio_vn()
+                can, ly_do = can_cap_nhat(bay_gio, moi, lan)
+                du = (moi or "") >= phien_du_kien(bay_gio).isoformat()
+                if so_lan_loi or can:
+                    if self.chay_cap_nhat_mot_lan():
+                        so_lan_loi = 0
+                    else:
+                        so_lan_loi += 1
+                        cho = CHO_THU_LAI[min(so_lan_loi, len(CHO_THU_LAI)) - 1]
+                        self.cap_nhat.update(du_lieu_du=du, thu_lai_sau=cho)
+                else:
+                    self.cap_nhat.update(trang_thai="đã đủ", thong_bao=ly_do[0].upper() + ly_do[1:],
+                                         phien_moi_nhat=moi, du_lieu_du=du, thu_lai_sau=None)
+                self._lay_gia_tham_chieu_hom_nay()
+            except Exception as e:                       # không để luồng nền chết âm thầm
+                log.exception("Vòng cập nhật lỗi: %s", e)
+            self._dung.wait(cho)
+
+    def _lay_gia_tham_chieu_hom_nay(self):
+        """Giá tham chiếu/trần/sàn chính thức (masterdata) của phiên hôm nay, một lần từ 08:30 ngày giao dịch."""
+        bay_gio = gio_vn()
+        hom_nay = bay_gio.strftime("%Y-%m-%d")
+        if bay_gio.weekday() >= 5 or bay_gio.time() < dtime(8, 30) or getattr(self, "_master_da_lay", None) == hom_nay:
+            return
+        conn = storage.ket_noi()
+        try:
+            if conn.execute("SELECT COUNT(*) FROM master_daily WHERE trading_date = ?", [hom_nay]).fetchone()[0] < 20:
+                cac_ma = storage.doc_danh_sach_ma(conn, config.MA_TOAN_BO) or storage.doc_danh_sach_ma(conn)
+                collector.thu_thap_master(SSIClient(self.api_key, self.api_secret), conn, cac_ma)
+            self._master_da_lay = hom_nay
+            self.so_lan_cap_nhat_xong += 1             # giao diện nạp lại để dùng giá tham chiếu chính thức
+        except Exception as e:
+            log.warning("Lấy giá tham chiếu hôm nay lỗi: %s", e)
+        finally:
+            conn.close()
 
     def _bo_sung_nen_sang(self, client):
         """Sau 11:30 ngày giao dịch: lấy nến 1 phút PHIÊN SÁNG (REST) cho các mã chưa có (web mở muộn hoặc không mở
@@ -145,7 +230,10 @@ class DichVuNen:
             if can:
                 self.chi_so["thong_bao"] = f"Đang lấy nến phiên sáng {hom_nay} cho {len(can)} mã"
                 bo_sung_nen_phut(client, conn_i, hom_nay, can, gia, den_phut="11:30")
+            from src.finance.du_bao import cap_nhat_tu_nen_phut
+            cap_nhat_tu_nen_phut(conn_i)              # tóm tắt phiên sáng cho dự báo phiên sáng hôm sau
             self._nen_sang_da_lay = hom_nay
+            self.so_lan_cap_nhat_xong += 1
         finally:
             conn_i.close()
 

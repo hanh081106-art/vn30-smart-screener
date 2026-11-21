@@ -1,4 +1,12 @@
-"""Tính 5 nhân tố tài chính cho từng mã, từng phiên.
+"""Tính các tiêu chí chấm điểm (4 tiêu chí) và chỉ số rủi ro cho từng mã, từng phiên.
+
+4 tiêu chí chấm điểm (đánh giá HIỆN TẠI) - cơ sở tham khảo ghi ở trang Phương pháp:
+  1. Động lượng: lợi suất 60 phiên (~3 tháng). Khung 3-12 tháng theo Jegadeesh & Titman (1993); khung 1 tháng dễ đảo
+     chiều (Jegadeesh 1990).
+  2. Thanh khoản: giá trị giao dịch bình quân 20 phiên (khả năng mua bán được, không phải tín hiệu sinh lời).
+  3. Cung cầu: (KL đặt mua - KL đặt bán) / tổng, bình quân 5 phiên (Chordia, Roll & Subrahmanyam 2002).
+  4. Khối ngoại: giá trị mua ròng bình quân 10 phiên / thanh khoản (Vo 2017, thị trường Việt Nam).
+Rủi ro (độ biến động) KHÔNG nằm trong điểm; dùng cho trang Dự báo & rủi ro (EWMA, RiskMetrics 1996).
 
 Nguyên tắc chống "nhìn trước tương lai": giá trị nhân tố tại phiên t CHỈ dùng dữ liệu
 từ phiên t trở về trước (cửa sổ trượt kết thúc tại t).
@@ -15,14 +23,13 @@ import pandas as pd
 from src import config
 
 TEN_NHAN_TO = {
-    "dong_luong": "Động lượng điều chỉnh rủi ro",
-    "thanh_khoan": "Thanh khoản (log ADTV20)",
-    "khoi_ngoai": "Dòng tiền khối ngoại ròng / thanh khoản",
-    "cung_cau": "Mất cân bằng đặt mua - bán",
-    "rui_ro": "Độ biến động năm hóa (càng thấp càng tốt)",
+    "dong_luong": "Động lượng (lợi suất 60 phiên)",
+    "thanh_khoan": "Thanh khoản (giá trị giao dịch bình quân 20 phiên)",
+    "cung_cau": "Cung cầu (chênh lệch đặt mua - đặt bán, 5 phiên)",
+    "khoi_ngoai": "Khối ngoại (mua ròng 10 phiên / thanh khoản)",
 }
-NHAN_TO = list(TEN_NHAN_TO)
-NHAN_TO_BAT_BUOC = ["dong_luong", "thanh_khoan", "rui_ro"]   # thiếu thì không xếp hạng
+NHAN_TO = list(TEN_NHAN_TO)                          # 4 tiêu chí chấm điểm
+NHAN_TO_BAT_BUOC = ["dong_luong", "thanh_khoan"]     # thiếu thì không xếp hạng
 
 
 def _toi_thieu(cua_so: int) -> int:
@@ -54,11 +61,12 @@ def tinh_nhan_to(bang: dict) -> dict:
     # Lợi suất ngày (NaN nếu phiên trước hoặc phiên này thiếu)
     ret = close.pct_change(fill_method=None)
 
-    # 1) Động lượng điều chỉnh rủi ro = lợi suất 20 phiên / (độ lệch chuẩn ngày x căn 20)
+    # 1) Động lượng: lợi suất 60 phiên (cần đủ giá đóng cửa tại t và t-60)
     n = c.CUA_SO_DONG_LUONG
-    r_n = close / close.shift(n) - 1
-    vol_ngay = ret.rolling(n, min_periods=_toi_thieu(n)).std()
-    dong_luong = r_n / (vol_ngay * np.sqrt(n))
+    dong_luong = close / close.shift(n) - 1
+    # Độ biến động 20 phiên (cho trang Dự báo & rủi ro, không nằm trong điểm)
+    v = c.CUA_SO_BIEN_DONG
+    vol_ngay = ret.rolling(v, min_periods=_toi_thieu(v)).std()
 
     # Phiên KHÔNG có dòng dữ liệu của một mã đã niêm yết = phiên không khớp lệnh (SSI không trả dòng khi không giao
     # dịch; mã UPCoM/HNX ít thanh khoản rất hay gặp). Về kinh tế, giá trị giao dịch phiên đó bằng 0, nên ADTV phải
@@ -68,13 +76,13 @@ def tinh_nhan_to(bang: dict) -> dict:
     da_niem_yet = co_dong.cummax()                       # từ phiên đầu tiên có dữ liệu trở đi
     so_phien_gd = co_dong.astype(float)
 
-    # 2) Thanh khoản: log của giá trị giao dịch bình quân 20 phiên (VND), phiên không giao dịch tính = 0.
-    #    Vẫn yêu cầu >= 75% số phiên có giao dịch (như trước) để có đủ thông tin.
+    # 2) Thanh khoản: giá trị giao dịch bình quân 20 phiên (VND), phiên không giao dịch tính = 0.
+    #    Yêu cầu >= 75% số phiên có giao dịch để có đủ thông tin.
     m = c.CUA_SO_THANH_KHOAN
     gt = value.where(co_dong, 0.0).where(da_niem_yet)
     adtv = gt.rolling(m, min_periods=_toi_thieu(m)).mean().where(
         so_phien_gd.rolling(m, min_periods=1).sum() >= _toi_thieu(m))
-    thanh_khoan = np.log(adtv.where(adtv > 0))
+    thanh_khoan = adtv.where(adtv > 0)
 
     # 3) Khối ngoại: giá trị mua ròng bình quân 10 phiên chia ADTV20
     #    (= tỷ trọng giao dịch của thị trường mà khối ngoại hấp thụ ròng, so sánh được giữa các mã).
@@ -90,12 +98,39 @@ def tinh_nhan_to(bang: dict) -> dict:
     q = c.CUA_SO_CUNG_CAU
     cung_cau = oi_ngay.rolling(q, min_periods=_toi_thieu(q)).mean()
 
-    # 5) Rủi ro: độ biến động năm hóa
+    # Rủi ro: độ biến động năm hóa (trang Dự báo & rủi ro; không dùng để chấm điểm)
     rui_ro = vol_ngay * np.sqrt(c.SO_PHIEN_MOT_NAM)
 
     return {
-        "dong_luong": dong_luong, "thanh_khoan": thanh_khoan, "khoi_ngoai": khoi_ngoai,
-        "cung_cau": cung_cau, "rui_ro": rui_ro,
-        # bảng phụ để hiển thị / lọc / cảnh báo
-        "_adtv": adtv, "_loi_suat_n": r_n, "_room": bang["room"], "_ret": ret,
+        "dong_luong": dong_luong, "thanh_khoan": thanh_khoan, "khoi_ngoai": khoi_ngoai, "cung_cau": cung_cau,
+        "rui_ro": rui_ro,
+        # bảng phụ để hiển thị / lọc / cảnh báo / tính điểm trong phiên
+        "_adtv": adtv, "_room": bang["room"], "_ret": ret, "_fnet": fnet, "_oi_ngay": oi_ngay,
     }
+
+
+def nhan_to_trong_phien(bang: dict, nt: dict, gia: pd.Series, fnet_hom_nay: pd.Series = None) -> dict:
+    """Tiêu chí TẠM TÍNH trong phiên đang diễn ra (phiên chưa đóng cửa, chưa có trong `bang`).
+
+    - Động lượng: giá hiện tại / giá đóng cửa 60 phiên trước - 1 (phiên hiện tại là phiên thứ 60).
+    - Khối ngoại: (mua ròng 9 phiên đã xong + mua ròng hôm nay đến hiện tại) / 10 / thanh khoản. Không có số liệu
+      khối ngoại hôm nay (fnet_hom_nay=None) thì giữ giá trị của phiên đã xong gần nhất.
+    - Thanh khoản và cung cầu: giá trị của phiên đã xong gần nhất (số liệu đặt lệnh cả ngày chỉ có sau phiên; dùng
+      giá trị dở dang trong ngày sẽ làm sai định nghĩa).
+    Trả về dict tiêu chí -> Series theo mã, cùng định nghĩa với tinh_nhan_to."""
+    c = config
+    close = bang["close"]
+    n = c.CUA_SO_DONG_LUONG
+    goc = close.iloc[-n] if len(close) >= n else pd.Series(np.nan, index=close.columns)
+    gia = gia.reindex(close.columns)
+    adtv = nt["_adtv"].iloc[-1]
+    kq = {"dong_luong": gia / goc - 1, "thanh_khoan": nt["thanh_khoan"].iloc[-1],
+          "cung_cau": nt["cung_cau"].iloc[-1], "_adtv": adtv}
+    if fnet_hom_nay is None:
+        kq["khoi_ngoai"] = nt["khoi_ngoai"].iloc[-1]
+    else:
+        k = c.CUA_SO_KHOI_NGOAI
+        cua_so = pd.concat([nt["_fnet"].iloc[-(k - 1):], fnet_hom_nay.reindex(close.columns).to_frame().T])
+        tb = cua_so.mean().where(cua_so.notna().sum() >= _toi_thieu(k))
+        kq["khoi_ngoai"] = tb / adtv
+    return kq

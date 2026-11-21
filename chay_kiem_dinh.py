@@ -27,7 +27,7 @@ def main():
     conn = storage.ket_noi()
     du_lieu = doc_du_lieu(conn, "VN30")   # nhóm VN30
     lich = du_lieu["lich"]
-    tt = tinh_toan(du_lieu, config.BO_TRONG_SO["Cân bằng"])
+    tt = tinh_toan(du_lieu, config.BO_TRONG_SO["Cân bằng"], config.NGUONG_ADTV_VN30)   # VN30 không lọc thanh khoản
     nt, kq = tt["nt"], tt["kq"]
 
     # ---------- H2 ----------

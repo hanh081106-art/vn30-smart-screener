@@ -47,24 +47,25 @@ def cai_dat_log(ten_file: str = "thu_thap.log") -> None:
     )
 
 # --- Tham số phương pháp tài chính (giải thích trong báo cáo mục 5) ---
-CUA_SO_DONG_LUONG = 20      # ~1 tháng giao dịch: động lượng & độ biến động
+CUA_SO_DONG_LUONG = 60      # ~3 tháng giao dịch: động lượng (khung 3-12 tháng, Jegadeesh & Titman 1993)
+CUA_SO_BIEN_DONG = 20       # độ biến động 20 phiên (trang Dự báo & rủi ro)
 CUA_SO_THANH_KHOAN = 20     # ADTV20: giá trị giao dịch bình quân 20 phiên
 CUA_SO_KHOI_NGOAI = 10      # dòng tiền khối ngoại tích lũy 2 tuần
 CUA_SO_CUNG_CAU = 5         # mất cân bằng đặt mua/bán bình quân 1 tuần
 TY_LE_PHIEN_TOI_THIEU = 0.75  # cửa sổ phải có >= 75% số phiên mới tính (vd 15/20)
 NGUONG_ADTV_TOI_THIEU = 10e9  # loại mã có ADTV20 < 10 tỷ đồng (thanh khoản không đủ)
-GIOI_HAN_Z = 3.0            # cắt điểm z ở ±3 để 1 giá trị cực đoan không chi phối xếp hạng
 SO_MA_TOI_THIEU_XEP_HANG = 10  # cần >= 10 mã đủ dữ liệu mới chuẩn hóa được theo mặt cắt
 NGUONG_HET_ROOM = 0.02      # room ngoại còn lại < 2% tổng room -> cảnh báo "gần hết room"
 SO_PHIEN_MOT_NAM = 250
 
-# Bộ trọng số (người dùng chọn trên web). Mặc định "Cân bằng" = trọng số bằng nhau.
+# Bộ trọng số 4 tiêu chí (người dùng chọn trên web). Mặc định "Cân bằng" = chia đều (DeMiguel, Garlappi & Uppal 2009:
+# ngoài mẫu, không mô hình tối ưu nào thắng đều đặn cách chia đều 1/N). Không tự tối ưu trọng số theo dữ liệu quá khứ.
 BO_TRONG_SO = {
-    "Cân bằng":        {"dong_luong": 1.0, "thanh_khoan": 1.0, "khoi_ngoai": 1.0, "cung_cau": 1.0, "rui_ro": 1.0},
-    "Động lượng":      {"dong_luong": 2.0, "thanh_khoan": 1.0, "khoi_ngoai": 1.0, "cung_cau": 1.0, "rui_ro": 0.5},
-    "Phòng thủ":       {"dong_luong": 1.0, "thanh_khoan": 1.5, "khoi_ngoai": 1.0, "cung_cau": 0.5, "rui_ro": 2.0},
-    "Theo dòng tiền":  {"dong_luong": 1.0, "thanh_khoan": 1.0, "khoi_ngoai": 2.0, "cung_cau": 1.5, "rui_ro": 0.5},
+    "Cân bằng":        {"dong_luong": 1.0, "thanh_khoan": 1.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
+    "Động lượng":      {"dong_luong": 2.0, "thanh_khoan": 1.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
+    "Theo dòng tiền":  {"dong_luong": 1.0, "thanh_khoan": 1.0, "cung_cau": 1.5, "khoi_ngoai": 2.0},
 }
+NGUONG_ADTV_VN30 = 0.0      # VN30: không lọc thanh khoản (cả 30 mã đều thanh khoản cao)
 
 # --- Tham số backtest ---
 CHU_KY_TAI_CAN_BANG = 5     # xếp hạng lại mỗi 5 phiên (~1 tuần), đo lợi suất 5 phiên kế tiếp

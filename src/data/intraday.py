@@ -86,6 +86,8 @@ def ket_noi_intraday(duong_dan=None) -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     from src.data.chi_so import tao_bang as tao_bang_chi_so   # bảng chỉ số (nến ngày/phút lấy qua REST)
     tao_bang_chi_so(conn)
+    from src.finance.du_bao import tao_bang as tao_bang_nua_phien   # tóm tắt nửa phiên (dự báo biên độ)
+    tao_bang_nua_phien(conn)
     return conn
 
 
@@ -368,6 +370,9 @@ def chi_giu_ma(conn, cac_ma, cac_chi_so) -> int:
                  "nen_rest_da_lay"):
         if bang in co_bang:
             xoa += conn.execute(f"DELETE FROM {bang} WHERE symbol NOT IN (SELECT symbol FROM _giu)").rowcount
+    if "nua_phien" in co_bang:                        # tóm tắt nửa phiên: giữ cổ phiếu HOSE và VNINDEX
+        xoa += conn.execute("DELETE FROM nua_phien WHERE symbol NOT IN (SELECT symbol FROM _giu) "
+                            "AND symbol NOT IN (" + ",".join("?" * len(cac_chi_so)) + ")", list(cac_chi_so)).rowcount
     ds = ",".join("?" * len(cac_chi_so))
     for bang in ("index_day", "index_minute", "chi_so_ma"):
         if bang in co_bang:

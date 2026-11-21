@@ -7,10 +7,10 @@ import pytest
 from src import config
 from src.analytics import backtest as bt
 from src.finance.factors import tao_bang, tinh_nhan_to
-from src.finance.scoring import bang_xep_hang, chuan_hoa_z, tinh_diem
+from src.finance.scoring import bang_xep_hang, diem_phan_vi, tinh_diem
 
 
-def du_lieu_mo_phong(so_ma=12, so_phien=60, seed=0):
+def du_lieu_mo_phong(so_ma=12, so_phien=100, seed=0):
     rng = np.random.default_rng(seed)
     lich = [f"2026-01-{i:02d}" if i < 32 else f"2026-02-{i - 31:02d}" for i in range(1, so_phien + 1)]
     dong = []
@@ -25,27 +25,26 @@ def du_lieu_mo_phong(so_ma=12, so_phien=60, seed=0):
     return pd.DataFrame(dong), lich
 
 
-def test_dong_luong_tinh_dung_cong_thuc():
+def test_dong_luong_la_loi_suat_60_phien():
     stock, lich = du_lieu_mo_phong()
     nt = tinh_nhan_to(tao_bang(stock, lich))
     close = stock[stock.symbol == "M03"].set_index("trading_date")["close"]
-    ret = close.pct_change()
-    t = lich[40]
-    r20 = close[t] / close[lich[20]] - 1
-    vol = ret.loc[lich[21]:t].std()
-    assert nt["dong_luong"].loc[t, "M03"] == pytest.approx(r20 / (vol * np.sqrt(20)))
+    t = lich[80]
+    assert nt["dong_luong"].loc[t, "M03"] == pytest.approx(close[t] / close[lich[20]] - 1)
+    assert nt["dong_luong"].loc[lich[59]].isna().all()          # chưa đủ 60 phiên -> không tính
 
 
 def test_khong_nhin_truoc_tuong_lai():
-    """Thay đổi dữ liệu SAU phiên t không được làm thay đổi nhân tố/điểm tại phiên t."""
+    """Thay đổi dữ liệu SAU phiên t không được làm thay đổi tiêu chí/điểm tại phiên t."""
     stock, lich = du_lieu_mo_phong()
-    t = lich[40]
+    t = lich[80]
     goc = tinh_diem(tinh_nhan_to(tao_bang(stock, lich)), config.BO_TRONG_SO["Cân bằng"])
     sua = stock.copy()
     sau_t = sua["trading_date"] > t
     sua.loc[sau_t, "close"] *= 3          # tương lai thay đổi mạnh
     sua.loc[sau_t, "foreign_buy_value"] = 0
     moi = tinh_diem(tinh_nhan_to(tao_bang(sua, lich)), config.BO_TRONG_SO["Cân bằng"])
+    assert goc["diem"].loc[t].notna().sum() >= 10
     pd.testing.assert_series_equal(goc["diem"].loc[t], moi["diem"].loc[t])
 
 
@@ -58,23 +57,57 @@ def test_thieu_phien_khong_dien_du_lieu():
     assert pd.notna(nt["_ret"]["M01"].loc[lich[14]])
 
 
-def test_chuan_hoa_z_va_cat_cuc_tri():
-    x = pd.DataFrame([[1.0, 2, 3, 4, 100]])
-    mask = pd.DataFrame([[True] * 5])
-    z = chuan_hoa_z(x, mask)
-    assert z.iloc[0].max() <= config.GIOI_HAN_Z
-    x2 = pd.DataFrame([[1.0, 2, 3, 4, 5]])
-    z2 = chuan_hoa_z(x2, pd.DataFrame([[True] * 5]))
-    assert z2.iloc[0].mean() == pytest.approx(0) and z2.iloc[0].std() == pytest.approx(1)
+def test_diem_phan_vi_0_100_khong_bi_gia_tri_cuc_doan_chi_phoi():
+    x = pd.DataFrame([[1.0, 2, 3, 4, 1000]])
+    d = diem_phan_vi(x, pd.DataFrame([[True] * 5]))
+    assert list(d.iloc[0]) == [0, 25, 50, 75, 100]               # chỉ thứ hạng, giá trị 1000 không kéo lệch
+    d2 = diem_phan_vi(x, pd.DataFrame([[True, True, False, True, True]]))
+    assert pd.isna(d2.iloc[0, 2]) and d2.iloc[0].max() == 100
 
 
-def test_rui_ro_thap_duoc_diem_cao():
+def test_diem_chi_gom_4_tieu_chi_khong_gom_rui_ro():
     stock, lich = du_lieu_mo_phong()
     nt = tinh_nhan_to(tao_bang(stock, lich))
     kq = tinh_diem(nt, config.BO_TRONG_SO["Cân bằng"])
+    assert set(kq["s"]) == {"dong_luong", "thanh_khoan", "cung_cau", "khoi_ngoai"}
+    d = kq["diem"].loc[lich[-1]].dropna()
+    assert d.min() == 0 and d.max() == 100
+    # trọng số dồn hết vào động lượng -> thứ tự điểm tổng = thứ tự lợi suất 60 phiên
+    kq2 = tinh_diem(nt, {"dong_luong": 1.0, "thanh_khoan": 0.0, "cung_cau": 0.0, "khoi_ngoai": 0.0})
     t = lich[-1]
-    vol = nt["rui_ro"].loc[t]
-    assert kq["z"]["rui_ro"].loc[t, vol.idxmin()] > kq["z"]["rui_ro"].loc[t, vol.idxmax()]
+    assert kq2["diem"].loc[t].idxmax() == nt["dong_luong"].loc[t].idxmax()
+
+
+def test_cham_rieng_nhom_khong_phu_thuoc_nhom_kia():
+    """Điểm của một nhóm chỉ phụ thuộc mã TRONG nhóm: thêm/bớt mã ở nhóm kia không làm đổi điểm."""
+    from src.analytics.pipeline import tinh_nhom
+    stock, lich = du_lieu_mo_phong(so_ma=24)
+    nhom_a = [f"M{j:02d}" for j in range(12)]
+    du = {"stock": stock, "lich": lich, "index": pd.DataFrame({"trading_date": lich, "close": 1.0})}
+    from src.analytics.pipeline import tinh_co_ban
+    cb_day_du = tinh_co_ban(du)
+    cb_chi_a = tinh_co_ban({**du, "stock": stock[stock.symbol.isin(nhom_a)]})
+    w = config.BO_TRONG_SO["Cân bằng"]
+    a1 = tinh_nhom(cb_day_du, nhom_a, w)["kq"]["diem"]
+    a2 = tinh_nhom(cb_chi_a, nhom_a, w)["kq"]["diem"]
+    pd.testing.assert_frame_equal(a1, a2)
+
+
+def test_diem_tam_tinh_trong_phien_trung_dinh_nghia_cuoi_ngay():
+    """Nếu giá hiện tại = giá đóng cửa và khối ngoại hôm nay = số cả ngày, tiêu chí tạm tính phải trùng tiêu chí tính
+    sau phiên (cùng định nghĩa)."""
+    from src.finance.factors import nhan_to_trong_phien
+    stock, lich = du_lieu_mo_phong()
+    bang_du = tao_bang(stock, lich)
+    nt_du = tinh_nhan_to(bang_du)
+    truoc = lich[:-1]
+    bang_truoc = tao_bang(stock[stock.trading_date.isin(truoc)], truoc)
+    nt_truoc = tinh_nhan_to(bang_truoc)
+    hom = stock[stock.trading_date == lich[-1]].set_index("symbol")
+    tam = nhan_to_trong_phien(bang_truoc, nt_truoc, hom["close"], hom["foreign_buy_value"] - hom["foreign_sell_value"])
+    pd.testing.assert_series_equal(tam["dong_luong"], nt_du["dong_luong"].iloc[-1], check_names=False)
+    pd.testing.assert_series_equal(tam["khoi_ngoai"] * nt_truoc["_adtv"].iloc[-1],
+                                   nt_du["khoi_ngoai"].iloc[-1] * nt_du["_adtv"].iloc[-1], check_names=False)
 
 
 def test_thieu_khoi_ngoai_van_xep_hang_va_ghi_chu():
@@ -94,7 +127,7 @@ def test_khong_du_lich_su_thi_khong_xep_hang():
     kq = tinh_diem(nt, config.BO_TRONG_SO["Cân bằng"])
     bx = bang_xep_hang(nt, kq, lich[-1])
     assert pd.isna(bx.loc["M07", "diem"])
-    assert "Không đủ lịch sử" in bx.loc["M07", "ghi_chu"]
+    assert "Chưa đủ lịch sử" in bx.loc["M07", "ghi_chu"]
 
 
 def test_room_am_hoac_tong_room_0_la_het_room():
@@ -160,7 +193,7 @@ def test_h3_chi_dung_ic_cua_ky_da_ket_thuc():
     lich = [f"d{i:03d}" for i in range(200)]
     ma = [f"M{j}" for j in range(12)]
     z = {k: pd.DataFrame(1.0, index=lich, columns=ma) for k in
-         ["dong_luong", "thanh_khoan", "khoi_ngoai", "cung_cau", "rui_ro"]}
+         ["dong_luong", "thanh_khoan", "cung_cau", "khoi_ngoai"]}
     tin_hieu = lich[0:190:5]
     ic_ky = pd.DataFrame({"ngay_tin_hieu": tin_hieu,
                           **{k: 0.1 for k in z}})

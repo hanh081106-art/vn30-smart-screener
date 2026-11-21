@@ -208,3 +208,24 @@ def test_gt_luy_ke_dung_khi_bat_dau_ghi_giua_phien():
                       "total_volume": [1_000_000, 1_000_010], "avg": [100.0, 100.0]})
     tk = rt.nhip_thanh_khoan_luy_ke(t, pd.Series({"AAA": 1e9}))
     assert tk["thuc_te_ty"].iloc[-1] == pytest.approx(1_000_010 * 100 / 1e9)
+
+
+def test_chi_cap_nhat_du_lieu_ngay_khi_can():
+    """Không tải lại khi dữ liệu đã đủ và đã làm mới sau khi số liệu phiên chốt (vd mở web cuối tuần)."""
+    from src.app.services import can_cap_nhat, phien_du_kien
+    assert phien_du_kien(datetime(2026, 11, 21, 12, 0)).isoformat() == "2026-11-20"      # thứ Bảy -> thứ Sáu
+    assert phien_du_kien(datetime(2026, 11, 23, 10, 0)).isoformat() == "2026-11-20"      # thứ Hai sáng -> thứ Sáu
+    assert phien_du_kien(datetime(2026, 11, 23, 15, 0)).isoformat() == "2026-11-23"
+    # thứ Bảy, CSDL đã có thứ Sáu và đã làm mới tối thứ Sáu -> không tải
+    assert not can_cap_nhat(datetime(2026, 11, 21, 12, 0), "2026-11-20", datetime(2026, 11, 20, 18, 0))[0]
+    # đã có thứ Sáu nhưng chỉ cập nhật lúc 15:20 (trước khi số liệu chốt) -> làm mới thêm một lần
+    assert can_cap_nhat(datetime(2026, 11, 21, 12, 0), "2026-11-20", datetime(2026, 11, 20, 15, 20))[0]
+    # thiếu thứ Sáu -> tải
+    assert can_cap_nhat(datetime(2026, 11, 21, 12, 0), "2026-11-18", datetime(2026, 11, 19, 18, 0))[0]
+    # vừa thử 3 phút trước mà SSI chưa có phiên hôm nay -> chờ
+    assert not can_cap_nhat(datetime(2026, 11, 23, 15, 13), "2026-11-20", datetime(2026, 11, 23, 15, 10))[0]
+    # đã thử sau 21:00 mà vẫn không có -> coi là ngày nghỉ, không gọi lại
+    assert not can_cap_nhat(datetime(2026, 11, 24, 9, 0), "2026-11-20", datetime(2026, 11, 23, 21, 30))[0]
+    # trong giờ giao dịch, dữ liệu đã đủ tới hôm trước -> không tải
+    assert not can_cap_nhat(datetime(2026, 11, 24, 10, 0), "2026-11-23", datetime(2026, 11, 23, 17, 30))[0]
+    assert can_cap_nhat(datetime(2026, 11, 24, 10, 0), None, None)[0]

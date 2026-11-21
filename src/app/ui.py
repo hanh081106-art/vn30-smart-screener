@@ -52,6 +52,17 @@ h2 {{font-size: 1.35rem !important; margin-bottom: .2rem !important;}}
 .stale-element, [data-stale="true"], .element-container[data-stale="true"],
 div[data-testid="stElementContainer"][data-stale="true"] {{opacity: 1 !important; transition: none !important;}}
 .the-cs {{padding: 2px 2px 0 2px;}}
+/* Trang Chấm điểm: tên ngành / mã là nút bấm trình bày như liên kết (bấm vào chữ, không phải ô tick) */
+div[class*="st-key-lk_"] button {{background: transparent !important; border: none !important; box-shadow: none !important;
+  padding: 0 !important; min-height: 0 !important; color: #60a5fa !important; justify-content: flex-start !important;}}
+div[class*="st-key-lk_"] button p {{font-weight: 600; font-size: 14px; text-align: left;}}
+div[class*="st-key-lk_"] button:hover p {{text-decoration: underline; color: #93c5fd;}}
+div[class*="st-key-bang_cd"] div[data-testid="stHorizontalBlock"] {{border-bottom: 1px solid #1f2633; gap: .5rem;
+  padding: 3px 0;}}
+div[class*="st-key-bang_cd"] div[data-testid="stHorizontalBlock"]:hover {{background: #151922;}}
+div[class*="st-key-bang_cd"] div[data-testid="stElementContainer"] {{margin-bottom: 0 !important;}}
+.o-cd {{font-size: 13.5px; font-variant-numeric: tabular-nums; line-height: 1.5;}}
+.tieu-de-cd {{font-size: 11.5px; color: {CHU_PHU}; text-transform: uppercase; letter-spacing: .03em;}}
 .cs-ten {{font-size: 12px; color: {CHU_PHU}; letter-spacing: .04em; font-weight: 600;}}
 .cs-diem {{font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25;}}
 .cs-chan {{font-size: 11.5px; font-variant-numeric: tabular-nums; color: #cbd5e1; margin-top: -6px; margin-bottom: 6px;}}

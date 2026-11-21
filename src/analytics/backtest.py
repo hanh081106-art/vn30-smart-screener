@@ -75,14 +75,14 @@ def chay_backtest(close: pd.DataFrame, diem: pd.DataFrame, chi_so: pd.Series, li
 
 def ic_tung_nhan_to(nt: dict, mask: pd.DataFrame, close: pd.DataFrame, lich: list,
                     H: int = config.CHU_KY_TAI_CAN_BANG) -> pd.DataFrame:
-    """IC của từng nhân tố riêng lẻ (dấu như khi dùng: rủi ro lấy âm) - để biết nhân tố nào hữu ích."""
+    """IC của từng tiêu chí riêng lẻ (giá trị cao = tốt, đúng chiều chấm điểm) - để biết tiêu chí nào hữu ích ở nhóm nào."""
     dong = []
     for d_tin_hieu, d_vao, d_ra in cac_ky(lich, mask.where(mask), H):
         ls = close.loc[d_ra] / close.loc[d_vao] - 1
         r = {"ngay_tin_hieu": d_tin_hieu}
         for k in NHAN_TO:
             x = nt[k].loc[d_tin_hieu].where(mask.loc[d_tin_hieu])
-            r[k] = spearman(-x if k == "rui_ro" else x, ls)
+            r[k] = spearman(x, ls)
         dong.append(r)
     return pd.DataFrame(dong)
 

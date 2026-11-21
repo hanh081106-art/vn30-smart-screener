@@ -52,6 +52,7 @@ if DB_INTRADAY.exists():
             "index_day": "SELECT * FROM goc.index_day",
             "index_minute": f"SELECT * FROM goc.index_minute WHERE substr(minute, 1, 10) = '{ngay}'",
             "chi_so_ma": "SELECT * FROM goc.chi_so_ma",
+            "nua_phien": "SELECT * FROM goc.nua_phien",          # lịch sử nửa phiên cho trang Dự báo
         }
         for bang, sql in lenh.items():
             try:

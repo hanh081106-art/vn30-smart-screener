@@ -17,7 +17,7 @@ hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh 
 | **Tổng quan** | VNINDEX, VN30, số mã tăng/giảm, giá trị khớp, khối ngoại, trạng thái thị trường, đà tăng/giảm 60 phiên | Đứng yên tại mốc kết thúc phiên gần nhất (11:30 hoặc 15:00), tự chuyển khi qua mốc mới |
 | **Bảng giá** | Chi tiết một mã ở đầu trang; bảng điện: 3 bước giá, khớp lệnh, cao/thấp, khối ngoại, OBI, nhịp thanh khoản | 3 giây |
 | **Chấm điểm & lọc** | Xếp hạng riêng VN30 và HOSE ngoài VN30, lọc theo ngành, thanh khoản | 3 giây |
-| **Dự báo & rủi ro** | Dự báo mức biến động của từng mã | 3 giây |
+| **Dự báo & rủi ro** | Dự báo biên độ dao động nửa phiên tới (phiên chiều / sáng hôm sau) cho từng mã và VNINDEX, khoảng giá, mức rủi ro, đối chiếu dự báo với thực tế | 3 giây, chốt 11:30 và 15:00 |
 | **Kiểm chứng** | Công cụ nào trên web đáng tin, công cụ nào chưa (kiểm tra trên dữ liệu thật) | Sau mỗi phiên |
 | **Phương pháp & dữ liệu** | Công thức, nguồn tham khảo, độ trễ, tình trạng dữ liệu | — |
 | **Tài khoản & cài đặt** | Khách xem đầy đủ; đăng nhập để lưu danh sách theo dõi, bộ trọng số | — |
@@ -68,6 +68,7 @@ streamlit run app.py
 | Lệnh | Việc |
 |---|---|
 | `python thu_thap_lich_su.py` | Tải lịch sử toàn bộ cổ phiếu HOSE (từ 05/2025) – một lần, chạy tiếp được nếu bị dừng |
+| `python tai_nen_phut_lich_su.py` | Tải nến 1 phút khoảng 1 năm, tóm tắt thành từng nửa phiên cho trang Dự báo – một lần, khoảng 1–1,5 giờ, chạy tiếp được |
 | `python chay_kiem_dinh.py` | Chạy các kiểm định trên hai nhóm, xuất CSV vào `ket_qua/` |
 | `python bo_sung_nen_phut.py` | Lấy lại nến 1 phút của một phiên từ SSI (web tự làm sau phiên) |
 | `python ghi_du_lieu_trong_phien.py` | Ghi WebSocket toàn sàn trong phiên mà không cần mở web |
