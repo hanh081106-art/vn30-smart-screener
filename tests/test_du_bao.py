@@ -104,3 +104,28 @@ def test_khoang_gia_chan_tran_san_va_muc_rui_ro():
     assert f.loc["AAA", "cao"] == 10_300 and f.loc["AAA", "thap"] == 9_700
     assert f.loc["AAA", "muc"] == "Cao" and f.loc["BBB", "muc"] == "Thấp"
     assert db.muc_rui_ro(0.008, "chi_so") == "Trung bình"
+
+
+def test_chi_luu_nua_phien_da_ket_thuc():
+    import sqlite3
+    from datetime import datetime
+    from src.finance import du_bao as db
+    conn = sqlite3.connect(":memory:")
+    tt = pd.DataFrame({"symbol": ["AAA"] * 3, "ngay": ["2026-11-20", "2026-11-23", "2026-11-23"],
+                       "buoi": ["chieu", "sang", "chieu"], "mo": 10.0, "cao": 11.0, "thap": 9.0, "dong": 10.0,
+                       "kl": 100.0})
+    db.luu_nua_phien(conn, tt, datetime(2026, 11, 23, 10, 0))          # giữa phiên sáng: chỉ lưu hôm trước
+    assert conn.execute("SELECT COUNT(*) FROM nua_phien").fetchone()[0] == 1
+    db.luu_nua_phien(conn, tt, datetime(2026, 11, 23, 11, 31))         # đã chốt phiên sáng
+    assert conn.execute("SELECT COUNT(*) FROM nua_phien").fetchone()[0] == 2
+    db.luu_nua_phien(conn, tt, datetime(2026, 11, 23, 15, 1))
+    assert conn.execute("SELECT COUNT(*) FROM nua_phien").fetchone()[0] == 3
+
+
+def test_moc_nua_phien():
+    from datetime import datetime
+    from src.finance.du_bao import moc_nua_phien
+    assert moc_nua_phien(datetime(2026, 11, 23, 11, 30)) == "2026-11-23 chua"
+    assert moc_nua_phien(datetime(2026, 11, 23, 11, 31)) == "2026-11-23 sang"
+    assert moc_nua_phien(datetime(2026, 11, 23, 15, 1)) == "2026-11-23 chieu"
+    assert moc_nua_phien(datetime(2026, 11, 21, 12, 0)) == "cuoi_tuan"

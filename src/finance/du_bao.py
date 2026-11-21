@@ -12,6 +12,8 @@
   (1998) về việc trật dồn liên tiếp.
 - Không dự báo giá tăng hay giảm.
 """
+from datetime import datetime, timedelta, timezone
+
 import numpy as np
 import pandas as pd
 from scipy.stats import chi2
@@ -33,6 +35,31 @@ CREATE TABLE IF NOT EXISTS nua_phien_da_tai (symbol TEXT PRIMARY KEY, tu TEXT, d
 
 def tao_bang(conn):
     conn.executescript(SCHEMA)
+
+
+# Nửa phiên chỉ được lưu khi đã kết thúc (1 phút sau giờ đóng để nến phút cuối kịp về): bản tóm tắt dở dang giữa phiên
+# không được dùng làm biên độ thực tế, cũng không được đưa vào σ̂ của các dự báo sau.
+GIO_XONG = {"sang": "11:31", "chieu": "15:01"}
+
+
+def gio_vn() -> datetime:
+    return datetime.now(timezone(timedelta(hours=7))).replace(tzinfo=None)
+
+
+def nua_phien_da_xong(ngay: pd.Series, buoi: pd.Series, bay_gio: datetime = None) -> pd.Series:
+    b = bay_gio or gio_vn()
+    hn, gio = b.strftime("%Y-%m-%d"), b.strftime("%H:%M")
+    return (ngay < hn) | ((ngay == hn) & (buoi.map(GIO_XONG) <= gio))
+
+
+def moc_nua_phien(bay_gio: datetime = None) -> str:
+    """Nhãn nửa phiên gần nhất đã kết thúc theo đồng hồ (đổi lúc 11:31 và 15:01 ngày làm việc)."""
+    b = bay_gio or gio_vn()
+    if b.weekday() >= 5:
+        return "cuoi_tuan"
+    gio = b.strftime("%H:%M")
+    da = [k for k, g in GIO_XONG.items() if g <= gio]
+    return f"{b:%Y-%m-%d} {da[-1]}" if da else f"{b:%Y-%m-%d} chua"
 
 
 # ---------------- Tóm tắt nửa phiên từ nến 1 phút ----------------
@@ -59,10 +86,12 @@ def tom_tat_nua_phien(nen: pd.DataFrame) -> pd.DataFrame:
     return kq.reset_index()
 
 
-def luu_nua_phien(conn, tt: pd.DataFrame) -> int:
-    """Ghi tóm tắt; dòng đã có chỉ bị thay khi bản mới có khối lượng >= bản cũ (không để dữ liệu ghi dở dang giữa phiên
-    đè lên bản đầy đủ)."""
+def luu_nua_phien(conn, tt: pd.DataFrame, bay_gio: datetime = None) -> int:
+    """Ghi tóm tắt của các nửa phiên ĐÃ KẾT THÚC; dòng đã có chỉ bị thay khi bản mới có khối lượng >= bản cũ (không để
+    dữ liệu thiếu đè lên bản đầy đủ)."""
     tao_bang(conn)
+    if not tt.empty:
+        tt = tt[nua_phien_da_xong(tt["ngay"], tt["buoi"], bay_gio).values]
     if tt.empty:
         return 0
     conn.executemany("""INSERT INTO nua_phien (symbol, ngay, buoi, mo, cao, thap, dong, kl) VALUES (?,?,?,?,?,?,?,?)
@@ -75,10 +104,16 @@ def luu_nua_phien(conn, tt: pd.DataFrame) -> int:
     return len(tt)
 
 
-def cap_nhat_tu_nen_phut(conn, so_ngay_gan_nhat: int = 3) -> int:
+def cap_nhat_tu_nen_phut(conn, so_ngay_gan_nhat: int = 3, bay_gio: datetime = None) -> int:
     """Tóm tắt nửa phiên từ nến 1 phút đã ghi (WebSocket hoặc lấy lại qua REST): mọi ngày chưa có, và vài ngày gần nhất
-    (có thể vừa được bổ sung). VNINDEX lấy từ nến phút của chỉ số."""
+    (có thể vừa được bổ sung). VNINDEX lấy từ nến phút của chỉ số. Chỉ nửa phiên đã kết thúc."""
     tao_bang(conn)
+    b = bay_gio or gio_vn()
+    hn = b.strftime("%Y-%m-%d")
+    for buoi, gio in GIO_XONG.items():          # xóa bản dở dang của nửa phiên hôm nay chưa kết thúc (nếu có)
+        if b.strftime("%H:%M") < gio:
+            conn.execute("DELETE FROM nua_phien WHERE ngay = ? AND buoi = ?", [hn, buoi])
+    conn.commit()
     ngay_tm = [r[0] for r in conn.execute("SELECT DISTINCT substr(minute, 1, 10) FROM trade_minute ORDER BY 1")]
     if not ngay_tm:
         return 0
@@ -88,10 +123,10 @@ def cap_nhat_tu_nen_phut(conn, so_ngay_gan_nhat: int = 3) -> int:
     for d in can:
         nen = pd.read_sql_query("SELECT symbol, minute, open, high, low, close, volume FROM trade_minute "
                                 "WHERE minute >= ? AND minute < ?", conn, params=[d, d + "T99"])
-        tong += luu_nua_phien(conn, tom_tat_nua_phien(nen))
+        tong += luu_nua_phien(conn, tom_tat_nua_phien(nen), b)
         cs = pd.read_sql_query("SELECT 'VNINDEX' AS symbol, minute, open, high, low, close, volume FROM index_minute "
                                "WHERE ten = 'VNINDEX' AND minute >= ? AND minute < ?", conn, params=[d, d + "T99"])
-        tong += luu_nua_phien(conn, tom_tat_nua_phien(cs))
+        tong += luu_nua_phien(conn, tom_tat_nua_phien(cs), b)
     return tong
 
 

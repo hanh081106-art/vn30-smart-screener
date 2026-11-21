@@ -3,7 +3,7 @@
 Chạy:  streamlit run app.py      (hoặc bấm đúp CHAY_WEB.bat)
 - Phạm vi: cổ phiếu phổ thông HOSE, chia 2 nhóm chấm điểm RIÊNG: VN30 và HOSE ngoài VN30.
 - 7 trang: Tổng quan · Bảng giá · Chấm điểm & lọc · Dự báo & rủi ro · Kiểm chứng · Phương pháp & dữ liệu · Tài khoản.
-- Mọi trang tự cập nhật (3 giây/lần), không cần bấm tải lại. Riêng Tổng quan đứng yên tại mốc kết thúc phiên gần
+- Không trang nào cần bấm tải lại: trang có số liệu trong phiên làm mới 3 giây/lần; Kiểm chứng, Phương pháp cập nhật khi có nửa phiên/phiên mới. Riêng Tổng quan đứng yên tại mốc kết thúc phiên gần
   nhất (cuối phiên sáng 11:30 / cuối ngày 15:00) và tự chuyển khi qua mốc mới.
 - Mọi bằng chứng được tính lại từ dữ liệu mới nhất, không chép số từ báo cáo.
 """
@@ -1628,9 +1628,24 @@ def khoa_nua_phien(_khoa):
         return (0, None)
     conn = ket_noi_intraday()
     try:
-        return tuple(conn.execute("SELECT COUNT(*), MAX(ngay) FROM nua_phien").fetchone())
+        return tuple(conn.execute("SELECT COUNT(*), MAX(ngay), ROUND(SUM(kl)) FROM nua_phien").fetchone())
     finally:
         conn.close()
+
+
+def khoa_mo_hinh():
+    """Khóa của mô hình biên độ: dữ liệu nửa phiên đã lưu (số dòng, ngày cuối, tổng khối lượng) và mốc nửa phiên đã
+    kết thúc theo đồng hồ (đổi lúc 11:31, 15:01) -> mô hình tính lại ngay khi chốt nửa phiên hoặc có số liệu bổ sung."""
+    from src.finance.du_bao import moc_nua_phien
+    return khoa_nua_phien(thoi_gian_file(DB_INTRADAY) // 60) + (moc_nua_phien(gio_vn()),)
+
+
+@st.fragment(run_every=CHU_KY_LAM_MOI)
+def canh_nua_phien_moi(khoa_da_ve):
+    """Không vẽ gì. Mỗi 3 giây so khóa mô hình: vừa chốt nửa phiên (11:30, 15:00) hoặc vừa có số liệu nửa phiên mới
+    -> vẽ lại cả trang (Kiểm chứng, Dự báo, Phương pháp) để bảng và nhật ký lên số mới mà không cần chuyển trang."""
+    if khoa_mo_hinh() != khoa_da_ve:
+        st.rerun()
 
 
 @bo_nho.nho(so_toi_da=2)
@@ -1717,7 +1732,8 @@ def trang_du_bao(du, tt_nhom, bc, h4, phien_ban):
     st.caption("Dự báo **mức dao động** của nửa phiên tới cho từng mã và VNINDEX: trong phiên sáng dự báo phiên chiều, "
                "trong phiên chiều dự báo phiên sáng hôm sau. **Không dự báo giá tăng hay giảm**: kiểm định trên dữ liệu "
                "thật cho thấy hướng giá không dự báo được đáng tin cậy (trang Kiểm chứng).")
-    khoa_np = khoa_nua_phien(thoi_gian_file(DB_INTRADAY) // 60)
+    khoa_np = khoa_mo_hinh()
+    canh_nua_phien_moi(khoa_np)
     mh = mo_hinh_bien_do(phien_ban, khoa_np)
     if mh.get("du"):
         phan = []
@@ -1942,13 +1958,17 @@ def nhat_ky_nua_phien(mh, so=10):
     return b.rename(columns={"ngay": "Ngày", "buoi": "Buổi"})
 
 
-def trang_kiem_chung(du, bc, h4, mh):
+def trang_kiem_chung(du, bc, h4, phien_ban):
+    khoa_np = khoa_mo_hinh()
+    canh_nua_phien_moi(khoa_np)
+    mh = mo_hinh_bien_do(phien_ban, khoa_np)
     st.markdown("## Kiểm chứng: những gì web hiển thị có đáng tin không?")
     html_md('<div class="the"><div class="ghi-chu" style="font-size:14px;line-height:1.6">'
             "Trang này lấy dữ liệu thật của cổ phiếu HOSE trong quá khứ để kiểm tra lại cách chấm điểm và cách dự báo của web: "
             "tại mỗi thời điểm chỉ dùng thông tin đã có lúc đó, rồi so với điều xảy ra sau đó. Phương pháp cố định trước, "
             "đánh giá trên phần dữ liệu mô hình chưa thấy; cái nào không đạt cũng ghi rõ. "
-            f"Kết quả tính đến phiên <b>{du['lich'][-1]}</b>, tự cập nhật sau mỗi phiên.</div></div>")
+            f"Kết quả tính đến phiên <b>{du['lich'][-1]}</b>. Trang tự cập nhật, không cần tải lại: nhật ký dự báo thêm dòng "
+            "ngay khi chốt nửa phiên (11:30, 15:00); kết quả kiểm định tính lại khi có số liệu cuối ngày.</div></div>")
     v1, h2 = bc["v1"], bc["h2"]
     co_h4 = h4.get("du_du_lieu", False)
     ic_v1_ngoai, ic_v1_toan = v1["ngoai_mau"].attrs["ic"], v1["toan_ky"].attrs["ic"]
@@ -2142,6 +2162,7 @@ def trang_kiem_chung(du, bc, h4, mh):
 
 # ======================= Trang: Phương pháp & dữ liệu =======================
 def trang_phuong_phap(du):
+    canh_nua_phien_moi(khoa_mo_hinh())
     st.markdown("## Phương pháp & dữ liệu")
     t1, t2 = st.tabs(["Phương pháp", "Tình trạng dữ liệu"])
     with t1:
@@ -2154,7 +2175,7 @@ def trang_phuong_phap(du):
 - Gọi API tối đa khoảng 2,5 yêu cầu/giây; tự chờ khi bị giới hạn tần suất (429); dừng hẳn khi bị chặn (403).
 - Không cần mở máy liên tục: mỗi lần mở web, web tự tải bù mọi phiên còn thiếu từ SSI rồi chạy trực tiếp.
 
-**Tự cập nhật và độ trễ** (mọi trang tự làm mới 3 giây/lần, không cần bấm tải lại)
+**Tự cập nhật và độ trễ** (không trang nào cần bấm tải lại). Bảng giá, Chấm điểm & lọc, Dự báo & rủi ro và bảng chỉ số trang Tổng quan làm mới 3 giây/lần. Kiểm chứng và Phương pháp & dữ liệu chỉ đổi khi có nửa phiên hoặc phiên mới, nên cập nhật đúng lúc đó (chốt nửa phiên 11:30, 15:00; tải xong số liệu cuối ngày) thay vì tính lại liên tục.
 
 | Dữ liệu | Nguồn | Độ trễ tối đa |
 |---|---|---|
@@ -2414,8 +2435,7 @@ def main():
         "Dự báo & rủi ro": lambda: trang_du_bao(du, {g: tinh(mtime, MAC_DINH, nguong_nhom(g, config.NGUONG_ADTV_TOI_THIEU), g)
                                                      for g in NHOM},
                                                 bang_chung(mtime), bang_chung_h4(mtime), mtime),
-        "Kiểm chứng": lambda: trang_kiem_chung(du, bang_chung(mtime), bang_chung_h4(mtime),
-                                               mo_hinh_bien_do(mtime, khoa_nua_phien(thoi_gian_file(DB_INTRADAY) // 60))),
+        "Kiểm chứng": lambda: trang_kiem_chung(du, bang_chung(mtime), bang_chung_h4(mtime), mtime),
         "Phương pháp & dữ liệu": lambda: trang_phuong_phap(du),
         "Tài khoản & cài đặt": lambda: trang_tai_khoan(du),
     }
