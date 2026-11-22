@@ -33,7 +33,7 @@ def test_bang_va_tong_hop():
     th = tong_hop_danh_muc(df.reset_index())
     assert th["so_giu"] == 2 and th["so_theo_doi"] == 1 and th["tong_gia_tri"] == 200e6
     assert abs(th["dao_dong_tien"] - (0.8e6 + 3e6)) < 1e-6 and abs(th["dao_dong_pct"] - 3.8e6 / 200e6) < 1e-12
-    assert th["so_khong_hop"] == 1 and list(th["ty_trong_nganh"].round(2)) == [0.5, 0.5]
+    assert th["so_khong_hop"] == 1 and th["so_chua_ro"] == 1 and list(th["ty_trong_nganh"].round(2)) == [0.5, 0.5]
 
 
 def test_ma_khong_co_trong_bang():

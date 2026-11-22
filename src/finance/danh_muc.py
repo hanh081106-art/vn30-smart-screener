@@ -50,11 +50,13 @@ def bang_danh_muc(ds: list, bx_theo_nhom: dict, nhom_cua_ma: pd.Series, nganh: p
             "diem": lay("diem"), "hang": lay("hang"), "so_xep": so_xep,
             "rui_ro": None if (muc is None or (isinstance(muc, float) and pd.isna(muc))) else muc,
             "b_hat": b_hat, "qua_ho_so": bool(lay("qua_ho_so")) if r is not None else False,
+            "ghi_chu": lay("ghi_chu") if r is not None else "không thuộc nhóm nào trên HOSE",
             "ty_le_adtv": gia_tri / adtv if pd.notna(gia_tri) and pd.notna(adtv) and adtv > 0 else np.nan,
             "dao_dong_tien": gia_tri * b_hat if pd.notna(gia_tri) and pd.notna(b_hat) else np.nan,
         })
     return pd.DataFrame(dong, columns=["ma", "nhom", "nganh", "so_luong", "gia", "gia_tri", "diem", "hang", "so_xep",
-                                       "rui_ro", "b_hat", "qua_ho_so", "ty_le_adtv", "dao_dong_tien"])
+                                       "rui_ro", "b_hat", "qua_ho_so", "ghi_chu", "ty_le_adtv",
+                                       "dao_dong_tien"])
 
 
 def tong_hop_danh_muc(df: pd.DataFrame) -> dict:
@@ -70,5 +72,7 @@ def tong_hop_danh_muc(df: pd.DataFrame) -> dict:
         "dao_dong_pct": float(co_db["dao_dong_tien"].sum() / tong) if tong > 0 and not co_db.empty else np.nan,
         "so_thieu_du_bao": int(len(giu) - len(co_db)),
         "ty_trong_nganh": ty_trong,
-        "so_khong_hop": int((~df["qua_ho_so"]).sum()),
+        # vượt giới hạn = đã có dự báo và mức rủi ro vượt giới hạn; mã chưa có dự báo đếm riêng (chưa biết, không phải vượt)
+        "so_khong_hop": int((~df["qua_ho_so"] & df["rui_ro"].notna()).sum()),
+        "so_chua_ro": int(df["rui_ro"].isna().sum()),
     }
