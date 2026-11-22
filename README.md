@@ -16,11 +16,11 @@ hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh 
 |---|---|---|
 | **Tổng quan** | VNINDEX, VN30, số mã tăng/giảm, giá trị khớp, khối ngoại, trạng thái thị trường, đà tăng/giảm 60 phiên | Đứng yên tại mốc kết thúc phiên gần nhất (11:30 hoặc 15:00), tự chuyển khi qua mốc mới |
 | **Bảng giá** | Chi tiết một mã ở đầu trang; bảng điện: 3 bước giá, khớp lệnh, cao/thấp, khối ngoại, OBI, nhịp thanh khoản | 3 giây |
-| **Chấm điểm & lọc** | Hồ sơ khẩu vị (Thận trọng / Cân bằng / Chủ động / Tùy chỉnh: trọng số 4 tiêu chí + giới hạn rủi ro dự báo); xếp hạng riêng VN30 và HOSE ngoài VN30 theo ngành, cột rủi ro dự báo nửa phiên tới | 3 giây |
+| **Chấm điểm & lọc** | Hồ sơ khẩu vị (Thận trọng / Cân bằng / Chủ động / Tùy chỉnh: trọng số 4 tiêu chí + giới hạn rủi ro dự báo); xếp hạng riêng VN30 và HOSE ngoài VN30 theo ngành, cột rủi ro dự báo nửa phiên tới; tab **Danh mục của tôi** (mã đang giữ hoặc theo dõi, soi bằng cùng bộ lọc) | 3 giây |
 | **Dự báo & rủi ro** | Dự báo biên độ dao động nửa phiên tới (phiên chiều / sáng hôm sau) cho từng mã và VNINDEX, khoảng giá, mức rủi ro, đối chiếu dự báo với thực tế | 3 giây, chốt 11:30 và 15:00 |
 | **Kiểm chứng** | Công cụ nào trên web đáng tin, công cụ nào chưa (kiểm tra trên dữ liệu thật) | Tự cập nhật khi chốt nửa phiên (11:30, 15:00) và khi có số liệu cuối ngày |
 | **Phương pháp & dữ liệu** | Công thức, nguồn tham khảo, độ trễ, tình trạng dữ liệu | Tình trạng dữ liệu tự cập nhật khi có nửa phiên/phiên mới |
-| **Tài khoản & cài đặt** | Khách xem đầy đủ; đăng nhập để tự lưu hồ sơ khẩu vị và danh sách theo dõi | — |
+| **Tài khoản** | Khách xem đầy đủ; đăng nhập để tự lưu hồ sơ khẩu vị và Danh mục của tôi; đổi mật khẩu, xóa tài khoản | — |
 
 **Độ trễ:** giá khớp, sổ lệnh, khối ngoại khoảng 3–5 giây; chỉ số VNINDEX, VN30 tới khoảng 1 phút; phần lịch sử cập nhật vài
 phút sau 15:00.
@@ -45,7 +45,7 @@ phút sau 15:00.
 ### Bước 4 (tùy chọn). Bật dữ liệu trực tiếp
 Không có key, web vẫn chạy đầy đủ bằng **dữ liệu thật đã lưu sẵn** (thanh trạng thái ghi rõ "dữ liệu đến phiên …").
 Để web **tự cập nhật đến phiên mới nhất và chạy trực tiếp trong giờ giao dịch**:
-- Mở trang **Tài khoản & cài đặt** → mục **Kết nối SSI** → dán **API Key** và **API Secret** → **Kết nối**.
+- Mở trang **Tài khoản** → mục **Kết nối dữ liệu SSI** → dán **API Key** và **API Secret** → **Kết nối**.
 - Key tạo tại https://developers.ssi.com.vn (chỉ cần quyền **dữ liệu**). Key chỉ giữ trong bộ nhớ, **không lưu xuống ổ đĩa**.
 
 **Không cần máy nào bật sẵn:** mỗi lần mở web, web tự tải bù mọi phiên còn thiếu từ SSI (thanh trạng thái báo tiến độ,

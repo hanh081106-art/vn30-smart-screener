@@ -81,3 +81,25 @@ def luu_cai_dat(conn, ten: str, cai_dat: dict) -> None:
     conn.execute("UPDATE users SET settings = ? WHERE username = ?",
                  (json.dumps(cai_dat, ensure_ascii=False), ten))
     conn.commit()
+
+
+def doi_mat_khau(conn, ten: str, mat_khau_cu: str, mat_khau_moi: str) -> tuple:
+    """Đổi mật khẩu khi biết mật khẩu cũ. Trả về (thành công?, thông báo). Mỗi lần đổi tạo salt mới."""
+    if not dang_nhap(conn, ten, mat_khau_cu):
+        return False, "Mật khẩu hiện tại không đúng."
+    if len(mat_khau_moi or "") < 6:
+        return False, "Mật khẩu mới cần ít nhất 6 ký tự."
+    salt = secrets.token_bytes(16)
+    conn.execute("UPDATE users SET salt = ?, password_hash = ? WHERE username = ?",
+                 (salt.hex(), _bam(mat_khau_moi, salt), ten))
+    conn.commit()
+    return True, "Đã đổi mật khẩu."
+
+
+def xoa_tai_khoan(conn, ten: str, mat_khau: str) -> tuple:
+    """Xóa tài khoản và mọi cài đặt đã lưu (cần nhập đúng mật khẩu)."""
+    if not dang_nhap(conn, ten, mat_khau):
+        return False, "Mật khẩu không đúng."
+    conn.execute("DELETE FROM users WHERE username = ?", (ten,))
+    conn.commit()
+    return True, "Đã xóa tài khoản."

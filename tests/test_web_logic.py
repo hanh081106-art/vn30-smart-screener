@@ -229,3 +229,16 @@ def test_chi_cap_nhat_du_lieu_ngay_khi_can():
     # trong giờ giao dịch, dữ liệu đã đủ tới hôm trước -> không tải
     assert not can_cap_nhat(datetime(2026, 11, 24, 10, 0), "2026-11-23", datetime(2026, 11, 23, 17, 30))[0]
     assert can_cap_nhat(datetime(2026, 11, 24, 10, 0), None, None)[0]
+
+
+def test_doi_mat_khau_va_xoa_tai_khoan():
+    from src.app import auth
+    conn = auth.ket_noi_users(":memory:")
+    auth.dang_ky(conn, "nguoi_dung", "matkhau1")
+    assert not auth.doi_mat_khau(conn, "nguoi_dung", "sai", "moi12345")[0]
+    assert not auth.doi_mat_khau(conn, "nguoi_dung", "matkhau1", "123")[0]          # mật khẩu mới quá ngắn
+    assert auth.doi_mat_khau(conn, "nguoi_dung", "matkhau1", "moi12345")[0]
+    assert auth.dang_nhap(conn, "nguoi_dung", "moi12345") and not auth.dang_nhap(conn, "nguoi_dung", "matkhau1")
+    assert not auth.xoa_tai_khoan(conn, "nguoi_dung", "sai")[0]
+    assert auth.xoa_tai_khoan(conn, "nguoi_dung", "moi12345")[0]
+    assert not auth.dang_nhap(conn, "nguoi_dung", "moi12345")
