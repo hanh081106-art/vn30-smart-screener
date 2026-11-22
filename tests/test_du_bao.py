@@ -129,3 +129,17 @@ def test_moc_nua_phien():
     assert moc_nua_phien(datetime(2026, 11, 23, 11, 31)) == "2026-11-23 sang"
     assert moc_nua_phien(datetime(2026, 11, 23, 15, 1)) == "2026-11-23 chieu"
     assert moc_nua_phien(datetime(2026, 11, 21, 12, 0)) == "cuoi_tuan"
+
+
+def test_rui_ro_tung_ma_va_gioi_han():
+    from src.finance.du_bao import qua_gioi_han_rui_ro, rui_ro_tung_ma
+    sig = {("AAA", "chieu"): 0.005, ("BBB", "chieu"): 0.02, ("CCC", "chieu"): 0.012, ("AAA", "sang"): 0.5}
+    k = {"VN30": {"chieu": 1.5}, "NGOAI_VN30": {"chieu": 1.5}}
+    nhom = pd.Series({"AAA": "VN30", "BBB": "NGOAI_VN30", "CCC": "NGOAI_VN30", "DDD": "VN30"})
+    r = rui_ro_tung_ma(sig, k, nhom, "chieu")
+    assert abs(r.loc["AAA", "b_hat"] - 0.0075) < 1e-12 and r.loc["AAA", "muc"] == "Thấp"
+    assert r.loc["BBB", "muc"] == "Cao" and r.loc["CCC", "muc"] == "Trung bình"
+    assert pd.isna(r.loc["DDD", "b_hat"]) and pd.isna(r.loc["DDD", "muc"])          # chưa đủ lịch sử
+    assert qua_gioi_han_rui_ro(r["muc"], "tat_ca").all()
+    assert list(qua_gioi_han_rui_ro(r["muc"], "loai_cao")) == [True, False, True, False]
+    assert list(qua_gioi_han_rui_ro(r["muc"], "chi_thap")) == [True, False, False, False]

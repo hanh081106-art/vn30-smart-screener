@@ -322,3 +322,25 @@ def du_bao_nua_phien(sigma_ke_tiep: dict, k: dict, buoi: str, goc: pd.Series, tr
     df["muc"] = muc_rui_ro(df["b_hat"].fillna(np.inf).values, loai)
     df.loc[df["b_hat"].isna(), "muc"] = None
     return df
+
+
+# ---------------- Mức rủi ro từng mã cho hồ sơ khẩu vị ----------------
+def rui_ro_tung_ma(sigma_ke_tiep: dict, k_theo_nhom: dict, nhom_cua_ma: pd.Series, buoi: str) -> pd.DataFrame:
+    """Biên độ dự kiến b̂ = k(nhóm, buổi) × σ̂(mã, buổi) và mức rủi ro (ngưỡng cố định) cho nửa phiên `buoi`.
+    Không phụ thuộc giá hiện tại; mã chưa có σ̂ (chưa đủ lịch sử) có b̂ trống, mức None."""
+    dong = []
+    for ma, g in nhom_cua_ma.items():
+        s = sigma_ke_tiep.get((ma, buoi), np.nan)
+        kk = k_theo_nhom.get(g, {}).get(buoi, np.nan)
+        dong.append((ma, s * kk if pd.notna(s) and pd.notna(kk) else np.nan))
+    df = pd.DataFrame(dong, columns=["symbol", "b_hat"]).set_index("symbol")
+    df["muc"] = pd.Series([muc_rui_ro(b) if pd.notna(b) else None for b in df["b_hat"]], index=df.index, dtype=object)
+    return df
+
+
+def qua_gioi_han_rui_ro(muc: pd.Series, gioi_han: str) -> pd.Series:
+    """Mã có hợp giới hạn rủi ro của hồ sơ không. Có giới hạn thì mã chưa có dự báo (chưa rõ rủi ro) không qua."""
+    if gioi_han == "tat_ca":
+        return pd.Series(True, index=muc.index)
+    cho_phep = {"loai_cao": {"Thấp", "Trung bình"}, "chi_thap": {"Thấp"}}[gioi_han]
+    return muc.isin(cho_phep)

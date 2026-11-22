@@ -60,11 +60,26 @@ SO_PHIEN_MOT_NAM = 250
 
 # Bộ trọng số 4 tiêu chí (người dùng chọn trên web). Mặc định "Cân bằng" = chia đều (DeMiguel, Garlappi & Uppal 2009:
 # ngoài mẫu, không mô hình tối ưu nào thắng đều đặn cách chia đều 1/N). Không tự tối ưu trọng số theo dữ liệu quá khứ.
+# --- Hồ sơ khẩu vị: mỗi hồ sơ = bộ trọng số 4 tiêu chí + giới hạn rủi ro dự báo (nửa phiên kế tiếp) ---
+# Mức nhấn 2 (gấp đôi một tiêu chí) là QUY ƯỚC THIẾT KẾ, không tối ưu theo dữ liệu quá khứ.
+# Thận trọng nhấn thanh khoản (dễ mua bán, chi phí thấp - Amihud 2002); Cân bằng trọng số đều (DeMiguel, Garlappi &
+# Uppal 2009); Chủ động nhấn động lượng (Jegadeesh & Titman 1993). Ngưỡng thanh khoản xếp hạng chung cho mọi hồ sơ.
 BO_TRONG_SO = {
-    "Cân bằng":        {"dong_luong": 1.0, "thanh_khoan": 1.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
-    "Động lượng":      {"dong_luong": 2.0, "thanh_khoan": 1.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
-    "Theo dòng tiền":  {"dong_luong": 1.0, "thanh_khoan": 1.0, "cung_cau": 1.5, "khoi_ngoai": 2.0},
+    "Thận trọng": {"dong_luong": 1.0, "thanh_khoan": 2.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
+    "Cân bằng":   {"dong_luong": 1.0, "thanh_khoan": 1.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
+    "Chủ động":   {"dong_luong": 2.0, "thanh_khoan": 1.0, "cung_cau": 1.0, "khoi_ngoai": 1.0},
 }
+GIOI_HAN_RUI_RO = {"tat_ca": "Mọi mức rủi ro", "loai_cao": "Loại mức Cao", "chi_thap": "Chỉ mức Thấp"}
+HO_SO = {
+    "Thận trọng": {"rui_ro": "loai_cao",
+                   "y_tuong": "Ưu tiên mã dễ mua bán, tránh mã dự báo dao động mạnh ở nửa phiên tới."},
+    "Cân bằng":   {"rui_ro": "tat_ca",
+                   "y_tuong": "Bốn tiêu chí như nhau, không giới hạn rủi ro. Đây là cấu hình trang Kiểm chứng dùng để "
+                              "kiểm định."},
+    "Chủ động":   {"rui_ro": "tat_ca",
+                   "y_tuong": "Ưu tiên mã có xu hướng giá mạnh, chấp nhận dao động lớn."},
+}
+HO_SO_MAC_DINH = "Cân bằng"
 NGUONG_ADTV_VN30 = 0.0      # VN30: không lọc thanh khoản (cả 30 mã đều thanh khoản cao)
 
 # --- Tham số backtest ---
