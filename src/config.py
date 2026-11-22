@@ -74,7 +74,7 @@ HO_SO = {
     "Thận trọng": {"rui_ro": "loai_cao",
                    "y_tuong": "Ưu tiên mã dễ mua bán, tránh mã dự báo dao động mạnh ở nửa phiên tới."},
     "Cân bằng":   {"rui_ro": "tat_ca",
-                   "y_tuong": "Bốn tiêu chí như nhau, không giới hạn rủi ro. Đây là cấu hình trang Kiểm chứng dùng để "
+                   "y_tuong": "Bốn tiêu chí như nhau, không giới hạn rủi ro. Đây là cấu hình phần kiểm chứng dùng để "
                               "kiểm định."},
     "Chủ động":   {"rui_ro": "tat_ca",
                    "y_tuong": "Ưu tiên mã có xu hướng giá mạnh, chấp nhận dao động lớn."},

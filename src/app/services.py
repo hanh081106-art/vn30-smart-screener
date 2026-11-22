@@ -127,31 +127,43 @@ class DichVuNen:
             conn.close()
         return True
 
+    SO_PHIEN_BO_SUNG_NEN = 5
+
     def _bo_sung_nen_phut(self, client, conn, ngay):
-        """Sau khi có dữ liệu ngày của phiên mới nhất: lấy nến 1 phút (REST) cho các mã mà bộ ghi WebSocket chưa ghi
-        được (web không mở trong phiên, hoặc mở muộn). Lỗi ở bước này không ảnh hưởng dữ liệu ngày."""
+        """Sau khi có dữ liệu ngày: lấy nến 1 phút (REST) cho các mã mà bộ ghi WebSocket chưa ghi được, cho phiên mới nhất
+        VÀ các phiên gần đây còn thiếu (vd máy/web không chạy cả một ngày, như ngày 19/11). Ngày đã đủ thì bỏ qua ngay.
+        Sau đó tóm tắt nửa phiên cho trang Dự báo. Lỗi ở bước này không ảnh hưởng dữ liệu ngày."""
         if not ngay:
             return
         try:
             from src.data.intraday import ket_noi_intraday
             from src.data.nen_phut_rest import bo_sung_nen_phut, ma_can_bo_sung
-            gia = dict(conn.execute("SELECT symbol, close FROM stock_daily WHERE trading_date = ? AND match_volume > 0",
-                                    [ngay]).fetchall())
+            cac_ngay = [r[0] for r in conn.execute(
+                "SELECT DISTINCT trading_date FROM market_daily WHERE board = 'HOSE' AND trading_date <= ? "
+                "ORDER BY trading_date DESC LIMIT ?", [ngay, self.SO_PHIEN_BO_SUNG_NEN])] or [ngay]
             conn_i = ket_noi_intraday()
+            tong_ma, da_bo_sung = 0, []
             try:
-                can = ma_can_bo_sung(conn_i, ngay, sorted(gia))
-                if not can:
-                    return
-                def tien_do(i, n):
-                    self.cap_nhat["thong_bao"] = f"Đang lấy nến 1 phút phiên {ngay} từ SSI: mã {i}/{n}"
-                kq = bo_sung_nen_phut(client, conn_i, ngay, can, gia, tien_do=tien_do)
+                for d in sorted(cac_ngay):
+                    gia = dict(conn.execute("SELECT symbol, close FROM stock_daily WHERE trading_date = ? "
+                                            "AND match_volume > 0", [d]).fetchall())
+                    can = ma_can_bo_sung(conn_i, d, sorted(gia))
+                    if not can:
+                        continue
+
+                    def tien_do(i, n, d=d):
+                        self.cap_nhat["thong_bao"] = f"Đang lấy nến 1 phút phiên {d} từ SSI: mã {i}/{n}"
+                    kq = bo_sung_nen_phut(client, conn_i, d, can, gia, tien_do=tien_do)
+                    tong_ma += kq["so_ma"]
+                    da_bo_sung.append(d)
             finally:
                 from src.finance.du_bao import cap_nhat_tu_nen_phut
-                cap_nhat_tu_nen_phut(conn_i)          # tóm tắt nửa phiên cho trang Dự báo & rủi ro
+                cap_nhat_tu_nen_phut(conn_i, so_ngay_gan_nhat=self.SO_PHIEN_BO_SUNG_NEN)   # tóm tắt nửa phiên
                 conn_i.close()
-            self.cap_nhat["thong_bao"] = (f"Đã cập nhật đến phiên {ngay}; bổ sung nến 1 phút cho {kq['so_ma']} mã "
-                                          f"({client.so_lan_goi} yêu cầu tới SSI)")
-            self.so_lan_cap_nhat_xong += 1
+            if da_bo_sung:
+                self.cap_nhat["thong_bao"] = (f"Đã cập nhật đến phiên {ngay}; bổ sung nến 1 phút {tong_ma} lượt mã cho "
+                                              f"{', '.join(da_bo_sung)} ({client.so_lan_goi} yêu cầu tới SSI)")
+                self.so_lan_cap_nhat_xong += 1
         except Exception as e:                       # không để lỗi phụ làm hỏng luồng cập nhật chính
             log.warning("Bổ sung nến 1 phút lỗi: %s", e)
             self.cap_nhat["thong_bao"] += f" · không lấy được nến 1 phút: {str(e)[:120]}"
@@ -207,6 +219,15 @@ class DichVuNen:
                     self.cap_nhat.update(trang_thai="đã đủ", thong_bao=ly_do[0].upper() + ly_do[1:],
                                          phien_moi_nhat=moi, du_lieu_du=du, thu_lai_sau=None)
                 self._lay_gia_tham_chieu_hom_nay()
+                if moi and not getattr(self, "_da_bo_sung_khoi_dong", False) and not trong_gio_giao_dich():
+                    # mỗi lần web khởi động (ngoài giờ): bù nến 1 phút cho các phiên gần đây còn thiếu, kể cả khi dữ
+                    # liệu ngày đã đủ - trước đây chỉ bù cho phiên mới nhất nên ngày web không chạy bị thiếu hẳn
+                    self._da_bo_sung_khoi_dong = True
+                    conn = storage.ket_noi()
+                    try:
+                        self._bo_sung_nen_phut(SSIClient(self.api_key, self.api_secret), conn, moi)
+                    finally:
+                        conn.close()
             except Exception as e:                       # không để luồng nền chết âm thầm
                 log.exception("Vòng cập nhật lỗi: %s", e)
             self._dung.wait(cho)

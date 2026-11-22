@@ -109,7 +109,7 @@ def main():
             toan = doc_du_lieu(conn, config.MA_TOAN_BO)
             dm = toan["danh_muc"].set_index("symbol")
             a = tinh_co_ban(toan)["nt"]["_adtv"]
-            bb, _ = db.them_sigma(db.bang_bien_do(np_df))
+            bb, _ = db.them_sigma(db.bang_bien_do(np_df, toan["lich"]))
             adtv = a.reindex(sorted(set(a.index) | set(bb["ngay"]))).shift(1).stack().reset_index()
             adtv.columns = ["ngay", "symbol", "adtv"]
             bb = bb.merge(adtv, on=["ngay", "symbol"], how="left")

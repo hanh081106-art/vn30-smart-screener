@@ -143,3 +143,19 @@ def test_rui_ro_tung_ma_va_gioi_han():
     assert qua_gioi_han_rui_ro(r["muc"], "tat_ca").all()
     assert list(qua_gioi_han_rui_ro(r["muc"], "loai_cao")) == [True, False, True, False]
     assert list(qua_gioi_han_rui_ro(r["muc"], "chi_thap")) == [True, False, False, False]
+
+
+def test_bang_bien_do_bo_qua_sau_ngay_thieu():
+    """Thiếu dữ liệu cả ngày 19/11: phiên sáng 20/11 không được tính b (gốc sẽ là giá của ngày 18/11)."""
+    from src.finance.du_bao import bang_bien_do
+    dong = []
+    for ngay in ["2026-11-17", "2026-11-18", "2026-11-20"]:
+        for buoi in ("sang", "chieu"):
+            dong.append({"symbol": "AAA", "ngay": ngay, "buoi": buoi, "mo": 10.0, "cao": 10.2, "thap": 9.9, "dong": 10.0,
+                         "kl": 100.0})
+    df = pd.DataFrame(dong)
+    lich = ["2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]
+    bb = bang_bien_do(df, lich)
+    assert not ((bb["ngay"] == "2026-11-20") & (bb["buoi"] == "sang")).any()
+    assert ((bb["ngay"] == "2026-11-20") & (bb["buoi"] == "chieu")).any()
+    assert len(bang_bien_do(df)) == len(bb) + 1                    # không có lịch: giữ hành vi cũ

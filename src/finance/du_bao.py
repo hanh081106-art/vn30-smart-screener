@@ -136,9 +136,11 @@ def doc_nua_phien(conn) -> pd.DataFrame:
 
 
 # ---------------- Biên độ thực tế và dự báo EWMA ----------------
-def bang_bien_do(np_df: pd.DataFrame) -> pd.DataFrame:
+def bang_bien_do(np_df: pd.DataFrame, lich: list = None) -> pd.DataFrame:
     """Mỗi (mã, ngày, buổi): giá gốc và biên độ thực tế b. Nửa phiên mã không có giao dịch (ngày đó các mã khác có) thì
-    giá không đổi: b = 0, giá gốc chuyển tiếp. Ngày không có dữ liệu của mọi mã (không ghi được) thì bỏ qua."""
+    giá không đổi: b = 0, giá gốc chuyển tiếp. Ngày không có dữ liệu của mọi mã (không ghi được) thì bỏ qua.
+    lich (lịch phiên chính thức của sàn): nửa phiên đứng ngay sau một ngày giao dịch bị thiếu dữ liệu thì KHÔNG tính b
+    (giá gốc khi đó là giá của 2 ngày trước, biên độ bị phóng đại - vd phiên sáng 20/11 khi thiếu ngày 19/11)."""
     if np_df.empty:
         return pd.DataFrame()
     # lịch các nửa phiên CÓ dữ liệu (của bất kỳ cổ phiếu nào): nửa phiên chưa diễn ra (vd chiều hôm nay) không có mặt
@@ -146,22 +148,37 @@ def bang_bien_do(np_df: pd.DataFrame) -> pd.DataFrame:
     co_ps = co_ps if not co_ps.empty else np_df[["ngay", "buoi"]]
     cap = co_ps.drop_duplicates().assign(_t=lambda x: x["buoi"].map({"sang": 0, "chieu": 1})).sort_values(["ngay", "_t"])
     khung = pd.MultiIndex.from_frame(cap[["ngay", "buoi"]])
+    lien_tuc = pd.Series(True, index=range(len(cap)))
+    if lich:
+        lich = sorted(lich)
+        vi_tri = {d: i for i, d in enumerate(lich)}
+        truoc = list(khung)
+        for i in range(1, len(truoc)):
+            ngay, buoi = truoc[i]
+            if buoi == "chieu":
+                mong_doi = (ngay, "sang")
+            else:
+                j = vi_tri.get(ngay)
+                mong_doi = (lich[j - 1], "chieu") if j else None
+            if mong_doi is not None and truoc[i - 1] != mong_doi:
+                lien_tuc.iloc[i] = False
     ds = []
     for ma, g in np_df.groupby("symbol"):
         g = g.set_index(["ngay", "buoi"]).reindex(khung).reset_index()
+        g["_lien_tuc"] = lien_tuc.values
         co = g["dong"].notna().values
         if not co.any():
             continue
         g = g.iloc[int(co.argmax()):].copy()                # từ nửa phiên đầu tiên mã có dữ liệu
         co_gd = g["dong"].notna()
         g["dong"] = g["dong"].ffill()
-        g["goc"] = g["dong"].shift(1)                       # nửa phiên liền trước (chiều hôm trước / sáng cùng ngày)
+        g["goc"] = g["dong"].shift(1).where(g["_lien_tuc"])  # nửa phiên liền trước; trống nếu ngay trước là ngày thiếu
         for c in ("cao", "thap"):
             g[c] = g[c].where(co_gd, g["dong"])
         g["b"] = np.maximum(g["cao"] / g["goc"] - 1, 1 - g["thap"] / g["goc"])
         g["co_gd"] = co_gd
         g["symbol"] = ma
-        ds.append(g)
+        ds.append(g.drop(columns="_lien_tuc"))
     bb = pd.concat(ds, ignore_index=True)
     return bb[bb["goc"].notna() & (bb["goc"] > 0)].reset_index(drop=True)
 
