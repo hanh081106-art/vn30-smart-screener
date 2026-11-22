@@ -545,7 +545,27 @@ def thanh_trang_thai(du, dv):
             st.rerun()
     html_md(f'<div class="thanh-tren"><div><b>SMART SCREENER</b> &nbsp;·&nbsp; HOSE · {so_ma} cổ phiếu '
             f'&nbsp;·&nbsp; nguồn SSI FastConnect</div><div><span class="cham" style="background:{mau}"></span>'
-            f'<b>{chu}</b> &nbsp;·&nbsp; {chi_tiet} &nbsp;·&nbsp; {gio} (giờ VN)</div></div>')
+            f'<b>{chu}</b> &nbsp;·&nbsp; {chi_tiet} &nbsp;·&nbsp; {gio} (giờ VN){the_tai_khoan()}</div></div>')
+
+
+def the_tai_khoan() -> str:
+    """Nhãn chế độ ở góc phải thanh trên cùng: KHÁCH (viền xám) hoặc tên tài khoản (nền xanh, chữ cái đầu)."""
+    ten = st.session_state.get("nguoi_dung")
+    if not ten:
+        return ('<span class="the-tk khach" title="Đang xem với chế độ Khách: xem đầy đủ, cài đặt không được lưu">'
+                'KHÁCH</span>')
+    return (f'<span class="the-tk tk" title="Đã đăng nhập: cài đặt được lưu vào tài khoản">'
+            f'<span class="avt">{html.escape(ten[0].upper())}</span>{html.escape(ten)}</span>')
+
+
+SO_SANH_CHE_DO = """
+| | Khách | Có tài khoản |
+|---|---|---|
+| Xem đầy đủ 7 trang và mọi số liệu | Có | Có |
+| Đổi bộ trọng số, ngưỡng thanh khoản, danh mục theo dõi | Có, mất khi đóng trình duyệt | Có, lưu lại cho lần sau |
+| Tự áp dụng cài đặt đã lưu khi đăng nhập | Không | Có |
+| Nhãn ở góc phải thanh trên cùng | KHÁCH | Tên tài khoản |
+"""
 
 
 # ======================= Số liệu theo mốc / trạng thái từng mã =======================
@@ -2362,6 +2382,7 @@ def trang_chao_mung():
         with t_khach:
             st.markdown("Xem **đầy đủ mọi chức năng**: bảng giá, chấm điểm, dự báo, kiểm chứng. Cài đặt cá nhân của "
                         "Khách chỉ giữ đến khi đóng trình duyệt.")
+            st.markdown(SO_SANH_CHE_DO)
             if st.button("Vào xem với chế độ Khách", type="primary", use_container_width=True, key="vao_khach"):
                 ss["da_vao"] = True
                 st.rerun()
@@ -2382,13 +2403,15 @@ def trang_tai_khoan(du):
     st.markdown("## Tài khoản và cài đặt")
     conn_u = auth.ket_noi_users()
     if ss["nguoi_dung"]:
-        st.markdown(f"Đăng nhập: **{html.escape(ss['nguoi_dung'])}**")
+        html_md(f'<div class="the" style="padding:10px 14px">Chế độ: {the_tai_khoan()} &nbsp; <span class="phu">'
+                'cài đặt bên dưới được lưu vào tài khoản khi bấm "Lưu cài đặt vào tài khoản"</span></div>')
         if st.button("Đăng xuất"):
             ss["nguoi_dung"] = None
             ss["da_vao"] = False                       # về màn hình chào
             st.rerun()
     else:
-        st.markdown("Chế độ **Khách**: xem đầy đủ mọi chức năng. Đăng nhập để lưu cài đặt cá nhân.")
+        html_md(f'<div class="the" style="padding:10px 14px">Chế độ: {the_tai_khoan()} &nbsp; <span class="phu">'
+                'xem đầy đủ mọi chức năng; đăng nhập để lưu cài đặt cá nhân</span></div>')
         with st.expander("Đăng nhập / Đăng ký", expanded=False):
             t1, t2 = st.tabs(["Đăng nhập", "Đăng ký"])
             with t1:
@@ -2397,6 +2420,8 @@ def trang_tai_khoan(du):
             with t2:
                 if form_dang_ky(conn_u, "tk"):
                     st.rerun()
+    with st.expander("Khác biệt giữa Khách và tài khoản", expanded=not ss["nguoi_dung"]):
+        st.markdown(SO_SANH_CHE_DO)
 
     st.divider()
     st.markdown("**Cài đặt**")

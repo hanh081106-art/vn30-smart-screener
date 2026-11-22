@@ -40,6 +40,12 @@ h2 {{font-size: 1.35rem !important; margin-bottom: .2rem !important;}}
 .thanh-tren {{display: flex; justify-content: space-between; align-items: center;
   border-bottom: 1px solid #232937; padding: 2px 0 8px 0; margin-bottom: 10px; font-size: 13px; color: {CHU_PHU};}}
 .thanh-tren b {{color: #e5e7eb;}}
+.the-tk {{display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; padding: 2px 10px 2px 3px;
+  border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: middle; white-space: nowrap;}}
+.the-tk.khach {{border: 1px solid #3a4152; color: #aab2c5; padding-left: 10px;}}
+.the-tk.tk {{background: #1d3a6e; border: 1px solid #3b82f6; color: #e5efff;}}
+.the-tk .avt {{display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  border-radius: 50%; background: #3b82f6; color: #fff; font-size: 11px; font-weight: 700;}}
 .cham {{display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle;}}
 .kpi-hang {{display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 6px 0 12px;}}
 .kpi {{background: #151922; border: 1px solid #232937; border-radius: 6px; padding: 10px 14px;}}
