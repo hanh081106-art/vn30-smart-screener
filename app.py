@@ -824,6 +824,30 @@ def pha_phien(t=None):
     return "dong", "Đã đóng cửa"
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def lan_nhan_cuoi_da_luu(_moc: int):
+    """Thời điểm nhận dữ liệu trực tiếp gần nhất đã ghi trong CSDL trong phiên (dùng khi web vừa khởi động lại ngoài giờ
+    giao dịch, lúc chưa nhận được thông điệp nào trong bộ nhớ). Trả về chuỗi ISO hoặc None."""
+    import sqlite3
+    try:
+        if not DB_INTRADAY.exists():
+            return None
+        with contextlib.closing(sqlite3.connect(DB_INTRADAY.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as c:
+            r = c.execute("SELECT max(recv_time) FROM quote_latest").fetchone()
+        return r[0] if r and r[0] else None
+    except Exception:
+        return None
+
+
+def nhan_lan_cuoi(iso):
+    """'15:00:01' nếu là hôm nay, '15:00 20/11' nếu là ngày khác, None nếu không có."""
+    if not iso or len(iso) < 19:
+        return None
+    if iso[:10] == f"{gio_vn():%Y-%m-%d}":
+        return iso[11:19]
+    return f"{iso[11:16]} {iso[8:10]}/{iso[5:7]}"
+
+
 @st.fragment(run_every=CHU_KY_LAM_MOI)
 def thanh_trang_thai(du, dv):
     """Thanh trên cùng. Mỗi 3 giây: cập nhật giờ, trạng thái kết nối; khi luồng nền tải xong dữ liệu ngày mới thì vẽ
@@ -840,6 +864,8 @@ def thanh_trang_thai(du, dv):
                    "lỗi": ("#ef4444", "Lỗi kết nối"), "ngoài giờ giao dịch": ("#8b93a7", "Ngoài giờ giao dịch")}
         mau, chu = bang_tt.get(sm["trang_thai"], ("#8b93a7", sm["trang_thai"]))
         cuoi = dv.bo_ghi.lan_cuoi_nhan[11:19] if dv.bo_ghi and dv.bo_ghi.lan_cuoi_nhan else "—"
+        # web vừa khởi động lại (chưa nhận thông điệp nào): lấy mốc đã ghi trong CSDL; không có thì không ghi mốc
+        cuoi_hien = cuoi if cuoi != "—" else nhan_lan_cuoi(lan_nhan_cuoi_da_luu(khoa_ip(30)))
         pha, nhan_pha = pha_phien()
         if sm["trang_thai"] in ("connected", "reconnected", "ngoài giờ giao dịch"):
             if pha not in PHA_KHOP_LENH:            # kết nối vẫn mở nhưng sàn không khớp lệnh: không gọi là "trực tiếp"
@@ -849,7 +875,7 @@ def thanh_trang_thai(du, dv):
                 mau, chu = "#eab308", f"{nhan_pha} · chưa nhận dữ liệu mới"
             else:
                 chu = f"Trực tiếp · {nhan_pha.lower()}"
-        chi_tiet = f"cập nhật lần cuối {cuoi} · dữ liệu ngày đến phiên {phien}"
+        chi_tiet = (f"cập nhật lần cuối {cuoi_hien} · " if cuoi_hien else "") + f"dữ liệu ngày đến phiên {phien}"
         if cn["trang_thai"] == "lỗi":
             thu_lai = f", tự thử lại sau {cn['thu_lai_sau']} giây" if cn.get("thu_lai_sau") else ""
             if cn.get("du_lieu_du"):          # dữ liệu đã đủ tới phiên gần nhất: chỉ là chưa kết nối được, không phải lỗi số liệu
