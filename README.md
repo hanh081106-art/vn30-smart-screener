@@ -10,7 +10,7 @@
 ## 1. Sản phẩm làm gì?
 
 Người dùng: **nhà đầu tư cá nhân** muốn sàng lọc và theo dõi cổ phiếu HOSE. Cổ phiếu chia hai nhóm, **chấm điểm và xếp
-hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh điều hướng có 6 trang (góc phải có ô **Tìm mã** để mở nhanh chi tiết một mã):
+hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh điều hướng có 6 trang (góc phải có ô **Tìm mã**: ở Bảng giá mở giá và sổ lệnh của mã, ở Dự báo mở dự báo của mã, ở các trang khác mở chi tiết chấm điểm):
 
 | Trang | Nội dung | Cập nhật |
 |---|---|---|
