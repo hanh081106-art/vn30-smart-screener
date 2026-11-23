@@ -1522,7 +1522,8 @@ def xep_hang_nhom(du, tt, g, ws, nguong, rr=None, gioi_han="tat_ca", chinh_thuc=
         kq_mot = diem_mot_phien(nt_mot, ws, nguong)
         bx = bang_xep_hang(tt["nt"], tt["kq"], ngay_cuoi, nguong, mot_phien=(nt_mot, kq_mot))
         dang_mo = la_hom_nay(ngay) and gio_vn().time() < moc_phien.GIO_CHOT_NGAY
-        nhan = ((f"Điểm tạm tính lúc {luc} ngày {ngay[8:10]}/{ngay[5:7]} (phiên chưa đóng cửa), chốt sau 15:00" if dang_mo
+        nhan = ((f"Điểm tạm tính theo giá khớp mới nhất ngày {ngay[8:10]}/{ngay[5:7]} (đang trong phút {luc[:5]}), "
+                 "chốt sau 15:00" if dang_mo
                  else f"Điểm tạm tính theo giá cuối ngày {ngay[8:10]}/{ngay[5:7]}, tự thay bằng điểm chính thức khi tải "
                       "xong số liệu cuối ngày của SSI")
                 + ("" if fnet is not None else "; khối ngoại của ngày này chưa có, đang dùng số của phiên trước"))
@@ -1743,7 +1744,8 @@ def khu_cham_diem(du, tt_nhom, ws, nguong_hose, phien_ban):
     nhan_rr = (f'rủi ro = dự báo dao động {TEN_BUOI[mt["buoi"]]} {mt["ngay"][8:10]}/{mt["ngay"][5:7]}' if rr is not None
                else "chưa có dự báo rủi ro (thiếu lịch sử nửa phiên), hồ sơ chỉ áp dụng trọng số")
     html_md(f'<div class="ghi-chu" style="margin:4px 0 8px">{"<b>" + nhan + "</b>" if dang_phien else nhan} · {nhan_rr} · '
-            f'tự cập nhật mỗi {CHU_KY_LAM_MOI} giây (giá trễ khoảng 3–5 giây so với sàn)</div>')
+            + (f'<b>cập nhật lần cuối {gio_vn():%H:%M:%S}</b>, tự cập nhật mỗi {CHU_KY_LAM_MOI} giây (giá trễ khoảng 3–5 giây so với sàn)' if dang_phien
+             else 'không đổi đến phiên sau') + '</div>')
     # ---- đường dẫn quay lại ----
     if xem["cap"] > 1 and xem.get("tu"):
         c = st.columns([2.6, 8], vertical_alignment="center")
