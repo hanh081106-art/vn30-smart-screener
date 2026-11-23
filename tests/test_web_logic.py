@@ -242,3 +242,31 @@ def test_doi_mat_khau_va_xoa_tai_khoan():
     assert not auth.xoa_tai_khoan(conn, "nguoi_dung", "sai")[0]
     assert auth.xoa_tai_khoan(conn, "nguoi_dung", "moi12345")[0]
     assert not auth.dang_nhap(conn, "nguoi_dung", "moi12345")
+
+
+def test_ma_khoi_phuc_quen_mat_khau():
+    from datetime import datetime, timedelta
+    from src.app import auth
+    conn = auth.ket_noi_users(":memory:")
+    assert auth.dang_ky(conn, "an_123", "matkhau1")[0]
+    assert not auth.co_ma_khoi_phuc(conn, "an_123")
+    ma = auth.tao_ma_khoi_phuc(conn, "an_123")
+    assert len(ma) == 19 and ma.count("-") == 3 and auth.co_ma_khoi_phuc(conn, "an_123")
+    # không lưu mã dạng rõ
+    assert ma.replace("-", "") not in str(conn.execute("SELECT * FROM users").fetchall())
+    t0 = datetime(2026, 11, 23, 20, 0)
+    ok, tb, moi = auth.khoi_phuc_mat_khau(conn, "an_123", "SAI-SAI", "moi12345", t0)
+    assert not ok and moi is None
+    # nhập thường, có dấu cách vẫn nhận; đặt được mật khẩu mới; mã cũ hết hiệu lực, có mã mới
+    ok, tb, moi = auth.khoi_phuc_mat_khau(conn, "an_123", " " + ma.lower() + " ", "moi12345", t0)
+    assert ok and moi and moi != ma
+    assert auth.dang_nhap(conn, "an_123", "moi12345") and not auth.dang_nhap(conn, "an_123", "matkhau1")
+    assert not auth.khoi_phuc_mat_khau(conn, "an_123", ma, "khac12345", t0)[0]
+    # sai 5 lần thì khóa 15 phút, kể cả khi sau đó nhập đúng
+    for _ in range(5):
+        auth.khoi_phuc_mat_khau(conn, "an_123", "SAI", "khac12345", t0)
+    ok, tb, _ = auth.khoi_phuc_mat_khau(conn, "an_123", moi, "khac12345", t0 + timedelta(minutes=5))
+    assert not ok and "Thử lại sau" in tb
+    assert auth.khoi_phuc_mat_khau(conn, "an_123", moi, "khac12345", t0 + timedelta(minutes=16))[0]
+    # tên không tồn tại: cùng thông báo như sai mã
+    assert auth.khoi_phuc_mat_khau(conn, "khong_co", "ABCD", "khac12345", t0)[1] == "Tên đăng nhập hoặc mã khôi phục không đúng."

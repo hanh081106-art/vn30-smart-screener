@@ -341,7 +341,7 @@ def du_bao_nua_phien(sigma_ke_tiep: dict, k: dict, buoi: str, goc: pd.Series, tr
     return df
 
 
-# ---------------- Mức rủi ro từng mã cho hồ sơ khẩu vị ----------------
+# ---------------- Mức rủi ro từng mã cho hồ sơ đầu tư ----------------
 def rui_ro_tung_ma(sigma_ke_tiep: dict, k_theo_nhom: dict, nhom_cua_ma: pd.Series, buoi: str) -> pd.DataFrame:
     """Biên độ dự kiến b̂ = k(nhóm, buổi) × σ̂(mã, buổi) và mức rủi ro (ngưỡng cố định) cho nửa phiên `buoi`.
     Không phụ thuộc giá hiện tại; mã chưa có σ̂ (chưa đủ lịch sử) có b̂ trống, mức None."""

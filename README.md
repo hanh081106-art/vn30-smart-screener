@@ -10,16 +10,17 @@
 ## 1. Sản phẩm làm gì?
 
 Người dùng: **nhà đầu tư cá nhân** muốn sàng lọc và theo dõi cổ phiếu HOSE. Cổ phiếu chia hai nhóm, **chấm điểm và xếp
-hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh điều hướng có 6 trang (góc phải có ô **Tìm mã**: ở Bảng giá mở giá và sổ lệnh của mã, ở Dự báo mở dự báo của mã, ở các trang khác mở chi tiết chấm điểm):
+hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh điều hướng có 7 trang (góc phải có ô **Tìm mã**, gõ mã hoặc tên công ty: ở Bảng giá mở giá và sổ lệnh của mã, ở Dự báo mở dự báo của mã, ở các trang khác mở chi tiết chấm điểm):
 
 | Trang | Nội dung | Cập nhật |
 |---|---|---|
 | **Tổng quan** | VNINDEX, VN30, số mã tăng/giảm, giá trị khớp, khối ngoại, **bản đồ nhiệt theo ngành**, trạng thái thị trường, đà tăng/giảm 60 phiên | Đứng yên tại mốc kết thúc phiên gần nhất (11:30 hoặc 15:00), tự chuyển khi qua mốc mới |
 | **Bảng giá** | Chi tiết một mã ở đầu trang; bảng điện: 3 bước giá, khớp lệnh, cao/thấp, khối ngoại, OBI, nhịp thanh khoản (sắp xếp được, tô vàng khi đột biến từ 2x) | 3 giây |
-| **Chấm điểm & lọc** | Hồ sơ khẩu vị (Thận trọng / Cân bằng / Chủ động / Tùy chỉnh: trọng số 4 tiêu chí + giới hạn rủi ro dự báo); xếp hạng riêng VN30 và HOSE ngoài VN30 theo ngành, cột rủi ro dự báo nửa phiên tới; điểm tổng = trung bình có trọng số 4 điểm tiêu chí (0–100); chi tiết mã có **diễn biến điểm 60 phiên** và **so sánh 2–3 mã**; tab **Danh mục của tôi** (cần đăng nhập; mã đang giữ hoặc theo dõi, soi bằng cùng bộ lọc) | 3 giây |
+| **Chấm điểm & lọc** | Hồ sơ đầu tư (Thận trọng / Cân bằng / Chủ động / Tùy chỉnh: trọng số 4 tiêu chí + giới hạn rủi ro dự báo); xếp hạng riêng VN30 và HOSE ngoài VN30 theo ngành, cột rủi ro dự báo nửa phiên tới; điểm tổng = trung bình có trọng số 4 điểm tiêu chí (0–100); chi tiết mã có **diễn biến điểm 60 phiên** và **so sánh 2–3 mã**; tab **Danh mục của tôi** (cần đăng nhập; mã đang giữ hoặc theo dõi, soi bằng cùng bộ lọc) | 3 giây |
 | **Dự báo & rủi ro** | Dự báo biên độ dao động nửa phiên tới (phiên chiều / sáng hôm sau) cho từng mã và VNINDEX, khoảng giá, mức rủi ro; **nửa phiên đang diễn ra: dự báo đã chốt so với thực tế đến giờ**; bấm mã xem dự báo riêng của mã, bấm ngành xem cả ngành (độ tin cậy của dự báo ở trang Phương pháp & kiểm chứng) | 3 giây, chốt 11:30 và 15:00 |
-| **Phương pháp & kiểm chứng** | 3 tab: **Kết quả kiểm chứng** (công cụ nào trên web đáng tin, công cụ nào chưa, kiểm tra trên dữ liệu thật), **Cách tính và nguồn tham khảo**, **Tình trạng dữ liệu** | Tự cập nhật khi chốt nửa phiên (11:30, 15:00) và khi có số liệu cuối ngày |
-| **Tài khoản** | Khách xem đầy đủ; đăng nhập để tự lưu hồ sơ khẩu vị và Danh mục của tôi; đổi mật khẩu, xóa tài khoản | — |
+| **Phương pháp & kiểm chứng** | 3 tab: **Kết quả kiểm chứng** (công cụ nào trên web đáng tin, công cụ nào chưa, kiểm tra trên dữ liệu thật), **Cách tính và nguồn tham khảo**, **Nguồn và tình trạng dữ liệu** (nguồn từng loại dữ liệu, phiên thiếu, dữ liệu bất thường) | Tự cập nhật khi chốt nửa phiên (11:30, 15:00) và khi có số liệu cuối ngày |
+| **Hướng dẫn & giải thích** | Cách dùng web và cách đọc các con số: Khách và tài khoản, lấy lại mật khẩu bằng mã khôi phục, điểm 0–100, hồ sơ đầu tư, vì sao mã chưa xếp hạng / ngoài phạm vi dự báo, dự báo dao động, ý nghĩa kết quả kiểm chứng, giờ cập nhật, thao tác | — |
+| **Tài khoản** | Khách xem đầy đủ; đăng nhập để tự lưu hồ sơ đầu tư và Danh mục của tôi; quên mật khẩu (mã khôi phục), đổi mật khẩu, xóa tài khoản | — |
 
 **Độ trễ:** giá khớp, sổ lệnh, khối ngoại khoảng 3–5 giây; chỉ số VNINDEX, VN30 tới khoảng 1 phút; phần lịch sử cập nhật vài
 phút sau 15:00.

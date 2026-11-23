@@ -1,6 +1,6 @@
 """Các phép so sánh dùng chung (không có mô hình mới):
 - Mới vào / vừa rời nhóm điểm cao (nhãn MỚI/RỜI ở trang Chấm điểm): nhóm 20% điểm cao nhất của từng nhóm (đúng nhóm trang Kiểm chứng dùng) hiện tại so với
-  cuối phiên trước, theo hồ sơ khẩu vị đang chọn.
+  cuối phiên trước, theo hồ sơ đầu tư đang chọn.
 - Ngoài khoảng dự báo (trang Dự báo, phần nửa phiên đang diễn ra): biên độ thực tế của nửa phiên (so với giá gốc của dự báo) lớn hơn biên độ dự báo b̂.
 """
 import numpy as np

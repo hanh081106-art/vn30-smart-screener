@@ -60,7 +60,7 @@ SO_PHIEN_MOT_NAM = 250
 
 # Bộ trọng số 4 tiêu chí (người dùng chọn trên web). Mặc định "Cân bằng" = chia đều (DeMiguel, Garlappi & Uppal 2009:
 # ngoài mẫu, không mô hình tối ưu nào thắng đều đặn cách chia đều 1/N). Không tự tối ưu trọng số theo dữ liệu quá khứ.
-# --- Hồ sơ khẩu vị: mỗi hồ sơ = bộ trọng số 4 tiêu chí + giới hạn rủi ro dự báo (nửa phiên kế tiếp) ---
+# --- Hồ sơ đầu tư: mỗi hồ sơ = bộ trọng số 4 tiêu chí + giới hạn rủi ro dự báo (nửa phiên kế tiếp) ---
 # Mức nhấn 2 (gấp đôi một tiêu chí) là QUY ƯỚC THIẾT KẾ, không tối ưu theo dữ liệu quá khứ.
 # Thận trọng nhấn thanh khoản (dễ mua bán, chi phí thấp - Amihud 2002); Cân bằng trọng số đều (DeMiguel, Garlappi &
 # Uppal 2009); Chủ động nhấn động lượng (Jegadeesh & Titman 1993). Ngưỡng thanh khoản xếp hạng chung cho mọi hồ sơ.

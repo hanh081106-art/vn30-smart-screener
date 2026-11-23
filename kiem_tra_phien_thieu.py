@@ -2,7 +2,7 @@
 
 - Phiên SSI nay có số liệu -> tải bù (tải lại cả lịch sử của mã để cùng một gốc giá điều chỉnh).
 - Phiên vẫn không có -> đối chiếu nến ngày của SSI và ghi nhận: không giao dịch / không có lệnh khớp / SSI thiếu số
-  liệu ngày dù nến ngày có giao dịch. Kết quả hiện ở trang Phương pháp & kiểm chứng > tab Tình trạng dữ liệu.
+  liệu ngày dù nến ngày có giao dịch. Kết quả hiện ở trang Phương pháp & kiểm chứng > tab Nguồn và tình trạng dữ liệu.
 Sau lần này web tự kiểm tra các phiên mới sau mỗi lần cập nhật, không cần chạy lại.
 CHẠY TIẾP ĐƯỢC: dừng giữa chừng rồi chạy lại sẽ bỏ qua các mã đã kiểm tra.
 
