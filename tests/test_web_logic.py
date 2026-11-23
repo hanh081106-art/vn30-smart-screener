@@ -262,11 +262,32 @@ def test_ma_khoi_phuc_quen_mat_khau():
     assert ok and moi and moi != ma
     assert auth.dang_nhap(conn, "an_123", "moi12345") and not auth.dang_nhap(conn, "an_123", "matkhau1")
     assert not auth.khoi_phuc_mat_khau(conn, "an_123", ma, "khac12345", t0)[0]
-    # sai 5 lần thì khóa 15 phút, kể cả khi sau đó nhập đúng
-    for _ in range(5):
-        auth.khoi_phuc_mat_khau(conn, "an_123", "SAI", "khac12345", t0)
-    ok, tb, _ = auth.khoi_phuc_mat_khau(conn, "an_123", moi, "khac12345", t0 + timedelta(minutes=5))
-    assert not ok and "Thử lại sau" in tb
-    assert auth.khoi_phuc_mat_khau(conn, "an_123", moi, "khac12345", t0 + timedelta(minutes=16))[0]
+    # chờ tăng dần: sai lần 1-2 không chờ, lần 3 chờ 30 giây, lần 4 chờ 50 giây, sau đó mỗi lần +20 giây
+    assert [auth.thoi_gian_cho(n) for n in range(1, 7)] == [0, 0, 30, 50, 70, 90]
+    t1 = t0 + timedelta(hours=1)
+    assert auth.khoi_phuc_mat_khau(conn, "an_123", "SAI", "khac12345", t1)[1].endswith("không đúng.")
+    tb = auth.khoi_phuc_mat_khau(conn, "an_123", "SAI", "khac12345", t1)[1]
+    assert "30 giây" in tb
+    ok, tb, _ = auth.khoi_phuc_mat_khau(conn, "an_123", moi, "khac12345", t1 + timedelta(seconds=10))
+    assert not ok and "20 giây" in tb                     # đang chờ: nhập đúng cũng chưa nhận
+    assert "50 giây" in auth.khoi_phuc_mat_khau(conn, "an_123", "SAI", "khac12345", t1 + timedelta(seconds=31))[1]
+    assert auth.khoi_phuc_mat_khau(conn, "an_123", moi, "khac12345", t1 + timedelta(seconds=82))[0]
     # tên không tồn tại: cùng thông báo như sai mã
     assert auth.khoi_phuc_mat_khau(conn, "khong_co", "ABCD", "khac12345", t0)[1] == "Tên đăng nhập hoặc mã khôi phục không đúng."
+
+
+def test_dang_nhap_sai_cho_tang_dan():
+    conn = auth.ket_noi_users(":memory:")
+    auth.dang_ky(conn, "binh_1", "matkhau1")
+    t = datetime(2026, 11, 23, 20, 0)
+    assert auth.thu_dang_nhap(conn, "binh_1", "sai", t) == (False, "Sai tên đăng nhập hoặc mật khẩu.")
+    assert not auth.thu_dang_nhap(conn, "binh_1", "sai", t)[0]
+    ok, tb = auth.thu_dang_nhap(conn, "binh_1", "sai", t)
+    assert not ok and "30 giây" in tb
+    assert not auth.thu_dang_nhap(conn, "binh_1", "matkhau1", t + timedelta(seconds=29))[0]
+    assert auth.thu_dang_nhap(conn, "binh_1", "matkhau1", t + timedelta(seconds=30)) == (True, "")
+    # đúng rồi thì đếm lại từ đầu
+    assert auth.thu_dang_nhap(conn, "binh_1", "sai", t + timedelta(seconds=31)) == (False, "Sai tên đăng nhập hoặc mật khẩu.")
+    # tên không tồn tại cũng bị đếm, thông báo giống hệt
+    assert auth.thu_dang_nhap(conn, "khong_co", "x", t)[1] == "Sai tên đăng nhập hoặc mật khẩu."
+

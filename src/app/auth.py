@@ -6,9 +6,10 @@
 - KHÔNG lưu key SSI vào tài khoản.
 - Quên mật khẩu: MÃ KHÔI PHỤC (recovery code) cấp một lần khi đăng ký, người dùng tự cất (NIST SP 800-63B-4 công nhận
   mã khôi phục là cách khôi phục tài khoản hợp lệ). Mã 16 ký tự ngẫu nhiên (80 bit), chỉ lưu bản băm như mật khẩu, dùng
-  xong là hết hiệu lực và được cấp mã mới. Nhập sai mã quá 5 lần thì khóa khôi phục 15 phút. Không cần email.
-Giới hạn (nêu trong báo cáo): không giới hạn số lần đăng nhập sai, dữ liệu người dùng là file SQLite cục bộ - chưa đạt
-chuẩn hệ thống thật.
+  xong là hết hiệu lực và được cấp mã mới. Không cần email.
+- Chống dò mật khẩu / mã khôi phục: nhập sai liên tiếp từ lần thứ 3 thì phải chờ, thời gian chờ tăng dần (lần 3: 30 giây,
+  lần 4: 50 giây, mỗi lần sau +20 giây). Nhập đúng thì xóa bộ đếm. Đếm riêng cho đăng nhập và cho mã khôi phục.
+Giới hạn (nêu trong báo cáo): dữ liệu người dùng là file SQLite cục bộ - chưa đạt chuẩn hệ thống thật.
 """
 import hashlib
 import hmac
@@ -46,7 +47,8 @@ def ket_noi_users(duong_dan=None) -> sqlite3.Connection:
     for c in ("recovery_salt", "recovery_hash"):        # CSDL cũ: thêm cột mã khôi phục
         if c not in cot:
             conn.execute(f"ALTER TABLE users ADD COLUMN {c} TEXT")
-    conn.execute("CREATE TABLE IF NOT EXISTS recovery_attempts (username TEXT PRIMARY KEY, so_lan INTEGER, tu_luc TEXT)")
+    conn.execute("CREATE TABLE IF NOT EXISTS failed_attempts (username TEXT, loai TEXT, so_lan INTEGER, lan_cuoi TEXT, "
+                 "PRIMARY KEY (username, loai))")
     conn.commit()
     return conn
 
@@ -77,6 +79,20 @@ def dang_nhap(conn, ten: str, mat_khau: str) -> bool:
         _bam(mat_khau or "", b"0" * 16)          # tốn thời gian như nhau dù tài khoản không tồn tại
         return False
     return hmac.compare_digest(_bam(mat_khau or "", bytes.fromhex(r[0])), r[1])
+
+
+def thu_dang_nhap(conn, ten: str, mat_khau: str, bay_gio: datetime = None) -> tuple:
+    """Đăng nhập có giới hạn nhập sai. Trả về (thành công?, thông báo lỗi hoặc "")."""
+    ten = (ten or "").strip()
+    bay_gio = bay_gio or datetime.now()
+    cho = so_giay_phai_cho(conn, ten, "dang_nhap", bay_gio)
+    if cho:
+        return False, f"Nhập sai nhiều lần. Vui lòng thử lại sau {cho} giây."
+    if dang_nhap(conn, ten, mat_khau):
+        _xoa_sai(conn, ten, "dang_nhap")
+        return True, ""
+    cho = _ghi_sai(conn, ten, "dang_nhap", bay_gio)
+    return False, "Sai tên đăng nhập hoặc mật khẩu." + (f" Vui lòng thử lại sau {cho} giây." if cho else "")
 
 
 def doc_cai_dat(conn, ten: str) -> dict:
@@ -117,8 +133,9 @@ def xoa_tai_khoan(conn, ten: str, mat_khau: str) -> tuple:
 
 # ---------------- Mã khôi phục (quên mật khẩu) ----------------
 BANG_KY_TU = "ABCDEFGHJKMNPQRSTVWXYZ23456789"   # bỏ I, L, O, U, 0, 1 cho khỏi nhầm khi chép tay
-SO_LAN_SAI_TOI_DA = 5
-KHOA_PHUT = 15
+SO_LAN_SAI_BAT_DAU_CHO = 3   # từ lần sai thứ 3 thì phải chờ
+GIAY_CHO_DAU = 30            # lần sai thứ 3: 30 giây
+GIAY_CHO_THEM = 20           # mỗi lần sai tiếp theo: +20 giây (lần 4: 50, lần 5: 70, ...)
 
 
 def _chuan_ma(ma: str) -> str:
@@ -140,17 +157,35 @@ def co_ma_khoi_phuc(conn, ten: str) -> bool:
     return bool(r and r[0])
 
 
-def _dang_bi_khoa(conn, ten: str, bay_gio: datetime):
-    r = conn.execute("SELECT so_lan, tu_luc FROM recovery_attempts WHERE username = ?", (ten,)).fetchone()
+def thoi_gian_cho(so_lan_sai: int) -> int:
+    """Số giây phải chờ sau `so_lan_sai` lần nhập sai liên tiếp (0 nếu chưa tới ngưỡng)."""
+    if so_lan_sai < SO_LAN_SAI_BAT_DAU_CHO:
+        return 0
+    return GIAY_CHO_DAU + GIAY_CHO_THEM * (so_lan_sai - SO_LAN_SAI_BAT_DAU_CHO)
+
+
+def so_giay_phai_cho(conn, ten: str, loai: str, bay_gio: datetime) -> int:
+    """Còn phải chờ bao nhiêu giây (làm tròn lên) mới được thử tiếp; 0 nếu được thử ngay."""
+    r = conn.execute("SELECT so_lan, lan_cuoi FROM failed_attempts WHERE username = ? AND loai = ?",
+                     (ten, loai)).fetchone()
     if not r:
-        return None
-    so_lan, tu_luc = r
-    het = datetime.fromisoformat(tu_luc) + timedelta(minutes=KHOA_PHUT)
-    if bay_gio >= het:
-        conn.execute("DELETE FROM recovery_attempts WHERE username = ?", (ten,))
-        conn.commit()
-        return None
-    return het if so_lan >= SO_LAN_SAI_TOI_DA else None
+        return 0
+    het = datetime.fromisoformat(r[1]) + timedelta(seconds=thoi_gian_cho(r[0]))
+    con = (het - bay_gio).total_seconds()
+    return int(con) + (con % 1 > 0) if con > 0 else 0
+
+
+def _ghi_sai(conn, ten: str, loai: str, bay_gio: datetime) -> int:
+    """Ghi thêm một lần sai; trả về số giây phải chờ trước lần thử tiếp."""
+    conn.execute("INSERT INTO failed_attempts VALUES (?, ?, 1, ?) ON CONFLICT(username, loai) "
+                 "DO UPDATE SET so_lan = so_lan + 1, lan_cuoi = excluded.lan_cuoi", (ten, loai, bay_gio.isoformat()))
+    conn.commit()
+    return so_giay_phai_cho(conn, ten, loai, bay_gio)
+
+
+def _xoa_sai(conn, ten: str, loai: str) -> None:
+    conn.execute("DELETE FROM failed_attempts WHERE username = ? AND loai = ?", (ten, loai))
+    conn.commit()
 
 
 def khoi_phuc_mat_khau(conn, ten: str, ma: str, mat_khau_moi: str, bay_gio: datetime = None) -> tuple:
@@ -158,9 +193,9 @@ def khoi_phuc_mat_khau(conn, ten: str, ma: str, mat_khau_moi: str, bay_gio: date
     Thông báo lỗi giống nhau dù sai tên hay sai mã (không để lộ tên đăng nhập nào tồn tại)."""
     ten = (ten or "").strip()
     bay_gio = bay_gio or datetime.now()
-    het = _dang_bi_khoa(conn, ten, bay_gio)
-    if het:
-        return False, f"Nhập sai quá {SO_LAN_SAI_TOI_DA} lần. Thử lại sau {het:%H:%M}.", None
+    cho = so_giay_phai_cho(conn, ten, "khoi_phuc", bay_gio)
+    if cho:
+        return False, f"Nhập sai nhiều lần. Vui lòng thử lại sau {cho} giây.", None
     if len(mat_khau_moi or "") < 6:
         return False, "Mật khẩu mới cần ít nhất 6 ký tự.", None
     r = conn.execute("SELECT recovery_salt, recovery_hash FROM users WHERE username = ?", (ten,)).fetchone()
@@ -168,16 +203,13 @@ def khoi_phuc_mat_khau(conn, ten: str, ma: str, mat_khau_moi: str, bay_gio: date
     if not (r and r[0]):
         _bam(_chuan_ma(ma), b"0" * 16)                   # tốn thời gian như nhau
     if not dung:
-        cu = conn.execute("SELECT so_lan, tu_luc FROM recovery_attempts WHERE username = ?", (ten,)).fetchone()
-        if cu:
-            conn.execute("UPDATE recovery_attempts SET so_lan = so_lan + 1 WHERE username = ?", (ten,))
-        else:
-            conn.execute("INSERT INTO recovery_attempts VALUES (?, 1, ?)", (ten, bay_gio.isoformat()))
-        conn.commit()
-        return False, "Tên đăng nhập hoặc mã khôi phục không đúng.", None
+        cho = _ghi_sai(conn, ten, "khoi_phuc", bay_gio)
+        return False, ("Tên đăng nhập hoặc mã khôi phục không đúng."
+                       + (f" Vui lòng thử lại sau {cho} giây." if cho else "")), None
     salt = secrets.token_bytes(16)
     conn.execute("UPDATE users SET salt = ?, password_hash = ? WHERE username = ?",
                  (salt.hex(), _bam(mat_khau_moi, salt), ten))
-    conn.execute("DELETE FROM recovery_attempts WHERE username = ?", (ten,))
     conn.commit()
+    _xoa_sai(conn, ten, "khoi_phuc")
+    _xoa_sai(conn, ten, "dang_nhap")
     return True, "Đã đặt mật khẩu mới.", tao_ma_khoi_phuc(conn, ten)   # mã cũ dùng rồi -> cấp mã mới

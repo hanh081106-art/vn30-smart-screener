@@ -3624,12 +3624,13 @@ def form_dang_nhap(conn_u, khoa: str) -> bool:
         ten = st.text_input("Tên đăng nhập")
         mk = st.text_input("Mật khẩu", type="password")
         if st.form_submit_button("Đăng nhập", type="primary", use_container_width=True):
-            if auth.dang_nhap(conn_u, ten, mk):
+            ok, tb = auth.thu_dang_nhap(conn_u, ten, mk)
+            if ok:
                 ss["nguoi_dung"] = ten.strip()
                 da_luu = auth.doc_cai_dat(conn_u, ss["nguoi_dung"])
                 ss["cai_dat"] = chuan_hoa_cai_dat({**cai_dat_mac_dinh(), **da_luu})
                 return True
-            st.error("Sai tên đăng nhập hoặc mật khẩu.")
+            st.error(tb)
     return False
 
 
@@ -3929,7 +3930,7 @@ def trang_huong_dan():
     lại và cất ở nơi an toàn. Khi quên mật khẩu, bấm liên kết **Quên mật khẩu?** ngay dưới nút Đăng nhập, nhập tên đăng nhập, mã khôi phục và
     mật khẩu mới.
     - Mỗi mã dùng được **một lần**; đặt mật khẩu xong web cấp mã mới.
-    - Nhập sai quá 5 lần thì phải chờ 15 phút.
+    - Nhập sai mật khẩu hoặc mã khôi phục từ lần thứ 3 thì phải chờ 30 giây mới thử lại được, lần thứ 4 chờ 50 giây, mỗi lần sai tiếp theo chờ thêm 20 giây. Nhập đúng thì tính lại từ đầu.
     - Web không dùng email và chỉ lưu mã ở dạng đã mã hóa, nên **mất mã thì không lấy lại được tài khoản**.
     - Đã đăng nhập thì có thể tạo mã mới ở **Tài khoản → Bảo mật** (mã cũ hết hiệu lực).
     """)
