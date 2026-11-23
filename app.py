@@ -120,6 +120,13 @@ def thoi_gian_file(p):
     return os.path.getmtime(p) if os.path.exists(p) else 0
 
 
+def khoa_ip(giay: int = 3) -> int:
+    """Khóa bộ nhớ đệm cho dữ liệu trong phiên. Trong giờ giao dịch tệp dữ liệu được ghi liên tục (nhiều lần mỗi giây);
+    dùng thẳng thời điểm sửa tệp làm khóa thì mỗi lần vẽ đọc lại CSDL nhiều lần và các khu tính lại từ đầu. Gom theo
+    nhịp `giay` giây (bằng chu kỳ làm mới 3 giây) -> mỗi nhịp đọc một lần, các khu và các trang dùng chung kết quả."""
+    return int(thoi_gian_file(DB_INTRADAY) // giay)
+
+
 @st.cache_resource
 def _phien_ban_on_dinh():
     return {"gia_tri": None, "mtime": None}
@@ -127,17 +134,15 @@ def _phien_ban_on_dinh():
 
 def dau_van_tay_du_lieu():
     """Dấu vân tay NỘI DUNG dữ liệu ngày (số dòng, phiên mới nhất, tổng giá đóng cửa và khối lượng, số mã). Ghi đè dòng
-    cũ bằng đúng số liệu cũ (luồng cập nhật lấy lại 7 ngày gần nhất) không đổi dấu vân tay -> không phải tính lại."""
+    cũ bằng đúng số liệu cũ (luồng cập nhật lấy lại 7 ngày gần nhất) không đổi dấu vân tay -> không phải tính lại.
+    Không gồm giá tham chiếu/trần/sàn của phiên hôm nay (masterdata, ghi lúc 08:30): bảng này không ảnh hưởng điểm hay
+    kiểm định, được đọc riêng (master_hom_nay) để việc ghi nó không bắt tính lại toàn bộ đúng lúc đang giao dịch."""
     import sqlite3
     conn = sqlite3.connect(config.DB_PATH, timeout=30)
     try:
         a = conn.execute("SELECT COUNT(*), MAX(trading_date), ROUND(TOTAL(close)), ROUND(TOTAL(match_volume)) "
                          "FROM stock_daily").fetchone()
         b = conn.execute("SELECT COUNT(*) FROM universe").fetchone()
-        try:                                 # giá tham chiếu/trần/sàn của phiên mới (masterdata) cũng là dữ liệu mới
-            b = (f"{b[0]}-{conn.execute('SELECT COUNT(*), MAX(trading_date) FROM master_daily').fetchone()}",)
-        except Exception:
-            pass
     finally:
         conn.close()
     return f"{a[0]}|{a[1]}|{a[2]:.0f}|{a[3]:.0f}|{b[0]}|{PHIEN_BAN_MO_HINH}"
@@ -156,11 +161,13 @@ def phien_ban_du_lieu(dv):
 
 
 def lam_nong_ket_qua(phien_ban):
-    """Tính sẵn (luồng nền) nhân tố, điểm hai nhóm và các kiểm định của phiên bản dữ liệu này, để bấm sang trang
-    Chấm điểm / Dự báo / Kiểm chứng không phải chờ."""
-    bo_nho.lam_nong(phien_ban, [
+    """Tính sẵn (luồng nền) nhân tố, điểm hai nhóm, mô hình dao động và các kiểm định của phiên bản dữ liệu này, để
+    bấm sang trang Chấm điểm / Dự báo / Kiểm chứng không phải chờ."""
+    khoa_np = khoa_mo_hinh()          # mô hình dao động cũng tính trước, lại một lần mỗi khi chốt nửa phiên
+    bo_nho.lam_nong((phien_ban, khoa_np), [
         (tinh, (phien_ban, MAC_DINH, config.NGUONG_ADTV_VN30, "VN30")),
         (tinh, (phien_ban, MAC_DINH, config.NGUONG_ADTV_TOI_THIEU, "NGOAI_VN30")),
+        (mo_hinh_bien_do, (phien_ban, khoa_np)),
         (bang_chung, (phien_ban,)),
         (bang_chung_pham_vi, (phien_ban, "NGOAI_VN30")),
     ])
@@ -312,12 +319,23 @@ def tai_du_lieu(phien_ban, pham_vi=TOAN_BO):
     conn = storage.ket_noi()
     du = doc_du_lieu(conn, pham_vi)
     du["log"] = storage.doc_bang(conn, "collection_log").tail(60)
-    try:
-        du["master"] = storage.doc_bang(conn, "master_daily")
-    except Exception:                     # CSDL cũ chưa có bảng -> dùng trần/sàn tự tính
-        du["master"] = pd.DataFrame(columns=["symbol", "trading_date", "ref_price", "ceiling", "floor"])
     conn.close()
     return du
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def master_hom_nay():
+    """Giá tham chiếu/trần/sàn chính thức (SSI masterdata) đã lưu; đọc lại tối đa 30 giây/lần, độc lập với dữ liệu ngày."""
+    import sqlite3
+    try:
+        conn = sqlite3.connect(config.DB_PATH, timeout=30)
+        try:
+            return pd.read_sql_query("SELECT symbol, trading_date, ref_price, ceiling, floor FROM master_daily "
+                                     "WHERE trading_date >= date('now', '-10 day')", conn)
+        finally:
+            conn.close()
+    except Exception:                     # CSDL cũ chưa có bảng -> dùng trần/sàn tự tính
+        return pd.DataFrame(columns=["symbol", "trading_date", "ref_price", "ceiling", "floor"])
 
 
 @bo_nho.nho(so_toi_da=2)
@@ -436,17 +454,19 @@ def tham_chieu_va_tran_san(du, ngay):
     """Giá tham chiếu/trần/sàn: masterdata của SSI nếu có; nếu không thì tự tính theo Quy chế giao dịch HOSE (ghi chú
     '≈'): tham chiếu = giá đóng cửa phiên trước, trần/sàn = tham chiếu ± 7% làm tròn theo bước giá.
     Ghi nhớ theo ngày trong chính đối tượng dữ liệu (các khu tự làm mới 3 giây/lần không phải tính lại)."""
+    m = master_hom_nay()
+    m = m[m["trading_date"] == ngay]
+    k = (ngay, len(m))                      # có masterdata của ngày (08:30) -> tự chuyển sang giá chính thức
     nho = du.setdefault("_tham_chieu", {})
-    if ngay not in nho:
-        nho[ngay] = _tinh_tham_chieu(du, ngay)
-    return nho[ngay]
+    if k not in nho:
+        nho[k] = _tinh_tham_chieu(du, ngay, m)
+    return nho[k]
 
 
-def _tinh_tham_chieu(du, ngay):
+def _tinh_tham_chieu(du, ngay, m):
     s = du["stock"]
     truoc = s[s["trading_date"] < ngay].sort_values("trading_date").groupby("symbol").last()
     ref = truoc["close"].copy() if not truoc.empty else pd.Series(dtype=float)
-    m = du["master"]
     nguon = "tính theo quy chế HOSE (đóng cửa phiên trước, biên độ ±7%) (≈)"
     tran_san = pd.DataFrame(columns=["ceil", "floor"])
     if not m.empty:
@@ -786,7 +806,7 @@ def anh_thi_truong(du, ngay, den_phut=None, nguon="chinh_thuc"):
     if nguon == "chinh_thuc":
         s = du["stock"]
         return rt.anh_co_phieu_cuoi_ngay(s[s["trading_date"] == ngay], ref, tran_san)
-    nc = nen_cuoi_tai(ngay, den_phut, thoi_gian_file(DB_INTRADAY))
+    nc = nen_cuoi_tai(ngay, den_phut, khoa_ip())
     nc = nc[nc["symbol"].isin(set(du["danh_muc"]["symbol"]))] if not nc.empty else nc
     return rt.anh_co_phieu(nc, ref, tran_san)
 
@@ -862,7 +882,7 @@ GHI_CHU_CHI_SO = ("Điểm chỉ số: SSI (nến 1 phút và số liệu cuối
 def khu_bang_chi_so(du):
     """Thanh chỉ số REAL-TIME (trang Bảng giá): phiên mới nhất có dữ liệu."""
     from src.data.chi_so import TEN_CHI_SO
-    khoa = thoi_gian_file(DB_INTRADAY)
+    khoa = khoa_ip()
     bang_cs = doc_chi_so(khoa)
     ngay_phut = max((v["phut"]["minute"].iloc[-1][:10] for v in bang_cs.values() if not v["phut"].empty), default=None)
     ngay = max(x for x in [ngay_phut, du["lich"][-1]] if x)
@@ -905,7 +925,7 @@ def trang_tong_quan(du, tt_hose):
     canh_chuyen_moc(du, moc["khoa"])
 
     from src.data.chi_so import TEN_CHI_SO
-    bang_cs = doc_chi_so(thoi_gian_file(DB_INTRADAY), ngay, den)
+    bang_cs = doc_chi_so(khoa_ip(), ngay, den)
     anh = anh_thi_truong(du, ngay, den, nguon)
     for ten, c in zip(TEN_CHI_SO, st.columns(len(TEN_CHI_SO))):
         with c:
@@ -1045,7 +1065,7 @@ def nen_ngay_den_moc(ngay, den_phut, _khoa):
 
 
 def khu_dien_bien_trong_ngay(du, ngay, den_phut, tt_hose):
-    nen = nen_ngay_den_moc(ngay, den_phut, thoi_gian_file(DB_INTRADAY))
+    nen = nen_ngay_den_moc(ngay, den_phut, khoa_ip())
     if nen.empty:
         html_md(f'<div class="the"><div class="tieu-de">Diễn biến trong ngày {ngay}</div>Chưa có nến 1 phút của các cổ '
                 'phiếu cho ngày này (web tự lấy từ SSI khi kết nối).</div>')
@@ -1177,7 +1197,7 @@ def khu_bang_gia(du, tt_nhom, cac_ma, sap_xep, so_dong):
     if not cac_ma:
         st.info("Không có mã nào khớp bộ lọc.")
         return
-    tp = trong_phien_moi_nhat(thoi_gian_file(DB_INTRADAY)) if DB_INTRADAY.exists() else None
+    tp = trong_phien_moi_nhat(khoa_ip()) if DB_INTRADAY.exists() else None
     ngay_cuoi_ngay = du["stock"]["trading_date"].max() if not du["stock"].empty else None
     rong = pd.DataFrame()
     if tp is None or (ngay_cuoi_ngay and tp["ngay"] < ngay_cuoi_ngay):
@@ -1470,7 +1490,7 @@ def gia_trong_phien(_khoa):
 def gia_hien_tai(du):
     """(giá hiện tại, giá tham chiếu, ngày, nhãn thời điểm, có phải phiên đang diễn ra). Phiên đang diễn ra = có nến
     phút của một ngày CHƯA có số liệu cuối ngày chính thức. Mã chưa khớp lệnh hôm nay giữ giá tham chiếu."""
-    live = gia_trong_phien(thoi_gian_file(DB_INTRADAY))
+    live = gia_trong_phien(khoa_ip())
     s = du["stock"]
     if live and live["ngay"] > du["lich"][-1]:
         ref, _, _ = tham_chieu_va_tran_san(du, live["ngay"])
@@ -2283,7 +2303,7 @@ def bien_do_so_voi_du_bao(du, phien_ban, ngay, buoi, dang_dien_ra, chi_trong_mau
         if buoi == "sang":
             goc = ref
         else:
-            nc = nen_cuoi_tai(ngay, "11:30", thoi_gian_file(DB_INTRADAY))
+            nc = nen_cuoi_tai(ngay, "11:30", khoa_ip(60))
             if nc.empty:
                 return None, mh
             goc = nc.set_index("symbol")["close"].combine_first(ref)
@@ -2342,8 +2362,23 @@ TEN_BUOI = {"sang": "phiên sáng", "chieu": "phiên chiều"}
 SO_NGAY_TOI_THIEU_DU_BAO = 60          # cần khoảng 60 ngày tóm tắt nửa phiên để hiệu chỉnh k và đánh giá
 
 
+@st.cache_resource(show_spinner=False)
+def _tom_tat_nua_phien_moi(moc):
+    """Tóm tắt nửa phiên vừa kết thúc từ nến 1 phút vào bảng nua_phien: một lần cho mỗi mốc nửa phiên (11:31, 15:01)
+    trong mỗi lần chạy web. Làm TRƯỚC khi lấy khóa mô hình, để khóa không đổi ngay sau khi mô hình vừa tính xong (trước
+    đây việc này nằm trong hàm mô hình nên mô hình bị tính hai lần liền, mỗi lần hàng chục giây với toàn sàn)."""
+    from src.finance import du_bao as db
+    if DB_INTRADAY.exists():
+        conn = ket_noi_intraday()
+        try:
+            db.cap_nhat_tu_nen_phut(conn)
+        finally:
+            conn.close()
+    return True
+
+
 @st.cache_data(ttl=60, show_spinner=False)
-def khoa_nua_phien(_khoa):
+def khoa_nua_phien(khoa):
     if not DB_INTRADAY.exists():
         return (0, None)
     conn = ket_noi_intraday()
@@ -2357,7 +2392,9 @@ def khoa_mo_hinh():
     """Khóa của mô hình biên độ: dữ liệu nửa phiên đã lưu (số dòng, ngày cuối, tổng khối lượng) và mốc nửa phiên đã
     kết thúc theo đồng hồ (đổi lúc 11:31, 15:01) -> mô hình tính lại ngay khi chốt nửa phiên hoặc có số liệu bổ sung."""
     from src.finance.du_bao import moc_nua_phien
-    return khoa_nua_phien(thoi_gian_file(DB_INTRADAY) // 60) + (moc_nua_phien(gio_vn()),)
+    moc = moc_nua_phien(gio_vn())
+    _tom_tat_nua_phien_moi(moc)
+    return khoa_nua_phien((moc, int(thoi_gian_file(DB_INTRADAY) // 60))) + (moc,)
 
 
 @st.fragment(run_every=CHU_KY_LAM_MOI)
@@ -2377,7 +2414,6 @@ def mo_hinh_bien_do(phien_ban, khoa_np):
         return {"du": False, "so_ngay": 0}
     conn = ket_noi_intraday()
     try:
-        db.cap_nhat_tu_nen_phut(conn)
         np_df = db.doc_nua_phien(conn)
     finally:
         conn.close()
@@ -2416,7 +2452,7 @@ def _k_chi_so(d, ranh):
 
 def gia_goc_du_bao(du, mt):
     """Giá gốc của dự báo: giá hiện tại (đang chạy), giá cuối phiên sáng (chốt 11:30) hoặc giá đóng cửa (chốt 15:00)."""
-    live = gia_trong_phien(thoi_gian_file(DB_INTRADAY))
+    live = gia_trong_phien(khoa_ip())
     s = du["stock"]
     dong_cua = s[s["trading_date"] == du["lich"][-1]].set_index("symbol")["close"]
     hom_nay = gio_vn().strftime("%Y-%m-%d")
@@ -2424,7 +2460,7 @@ def gia_goc_du_bao(du, mt):
         ref, _, _ = tham_chieu_va_tran_san(du, hom_nay)
         return live["gia"].combine_first(ref), f"giá hiện tại ({live['luc'].strftime('%H:%M:%S')})"
     if mt["goc_tu"] == "cuoi_sang":
-        nc = nen_cuoi_tai(hom_nay, "11:30", thoi_gian_file(DB_INTRADAY))
+        nc = nen_cuoi_tai(hom_nay, "11:30", khoa_ip(60))
         if not nc.empty:
             ref, _, _ = tham_chieu_va_tran_san(du, hom_nay)
             return nc.set_index("symbol")["close"].combine_first(ref), "giá cuối phiên sáng (11:30)"
@@ -2435,7 +2471,7 @@ def gia_goc_du_bao(du, mt):
 
 
 def goc_chi_so(du, mt):
-    bang_cs = doc_chi_so(thoi_gian_file(DB_INTRADAY))
+    bang_cs = doc_chi_so(khoa_ip())
     p = bang_cs.get("VNINDEX", {}).get("phut", pd.DataFrame())
     hom_nay = gio_vn().strftime("%Y-%m-%d")
     if mt["goc_tu"] in ("hien_tai", "cuoi_sang") and not p.empty and p["minute"].iloc[-1][:10] == hom_nay:
