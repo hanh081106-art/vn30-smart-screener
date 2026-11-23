@@ -112,6 +112,21 @@ def _so(x):
         return None
 
 
+def _lay_so(msg, *ten):
+    """Số đầu tiên đọc được trong các tên thuộc tính gợi ý."""
+    for t in ten:
+        v = _so(getattr(msg, t, None))
+        if v is not None:
+            return v
+    return None
+
+
+def mo_ta_thong_diep(msg) -> str:
+    """Tên lớp và các thuộc tính của một thông điệp (để chẩn đoán khi định dạng của thư viện SSI khác dự kiến)."""
+    ten = sorted(k for k in dir(msg) if not k.startswith("_") and not callable(getattr(msg, k, None)))
+    return f"{type(msg).__name__}: {', '.join(ten)[:400]}"
+
+
 def phan_tich_thong_diep(msg, recv_time: str = None):
     """Chuyển 1 thông điệp của SDK thành (tên bảng, dict) hoặc (None, lý do bỏ qua)."""
     recv_time = recv_time or gio_viet_nam_hien_tai()
@@ -152,14 +167,17 @@ def phan_tich_thong_diep(msg, recv_time: str = None):
                           "open": _so(getattr(msg, "open", None)), "high": _so(getattr(msg, "high", None)),
                           "low": _so(getattr(msg, "low", None)), "avg": _so(getattr(msg, "avg", None))}
 
-    if loai == "ForeignRoomMessage":
-        return "rooms", {"symbol": symbol, "trading_time": tt, "recv_time": recv_time,
-                         "total_room": _so(getattr(msg, "total_room", None)),
-                         "current_room": _so(getattr(msg, "current_room", None)),
-                         "buy_quantity": _so(getattr(msg, "buy_quantity", None)),
-                         "buy_value": _so(getattr(msg, "buy_value", None)),
-                         "sell_quantity": _so(getattr(msg, "sell_quantity", None)),
-                         "sell_value": _so(getattr(msg, "sell_value", None))}
+    if "room" in loai.lower():          # ForeignRoomMessage / RoomMessage... (tên lớp tùy phiên bản thư viện SSI)
+        dong = {"symbol": symbol, "trading_time": tt, "recv_time": recv_time,
+                "total_room": _lay_so(msg, "total_room", "total_foreign_room", "totalRoom"),
+                "current_room": _lay_so(msg, "current_room", "remain_room", "currentRoom", "remain_foreign_room"),
+                "buy_quantity": _lay_so(msg, "buy_quantity", "buy_volume", "foreign_buy_volume", "buyVol"),
+                "buy_value": _lay_so(msg, "buy_value", "foreign_buy_value", "buyVal"),
+                "sell_quantity": _lay_so(msg, "sell_quantity", "sell_volume", "foreign_sell_volume", "sellVol"),
+                "sell_value": _lay_so(msg, "sell_value", "foreign_sell_value", "sellVal")}
+        if all(dong[k] is None for k in ("total_room", "current_room", "buy_quantity", "sell_quantity")):
+            return None, "room_khong_doc_duoc_truong"
+        return "rooms", dong
     return None, f"loai_khac:{loai}"
 
 
@@ -203,6 +221,8 @@ class BoGhi:
             if dong != "thong_diep_he_thong":
                 self.dem["bo_qua"] += 1
                 self.ly_do_bo_qua[dong] = self.ly_do_bo_qua.get(dong, 0) + 1
+                if self.ly_do_bo_qua[dong] == 1 and (dong.startswith("loai_khac") or dong.startswith("room_")):
+                    self.su_kien("thong_diep_chua_doc", f"{dong} | {mo_ta_thong_diep(msg)}")   # ghi lại một lần
             return
         self.lan_cuoi_nhan = dong["recv_time"]
         ma, phut = dong["symbol"], phut_cua(dong["trading_time"])
@@ -352,6 +372,21 @@ def dang_ky_toan_san(streaming, cac_ma_du_phong: list, ghi_su_kien=None) -> str:
         cach = f"subscribe_symbol {len(cac_ma_du_phong)} mã (subscribe_board lỗi: {e!r})"
     if ghi_su_kien:
         ghi_su_kien("subscribe", cach)
+    # Room khối ngoại không nằm trong gói "cả sàn": đăng ký riêng theo danh sách mã (mỗi lần 100 mã)
+    ham = getattr(streaming, "subscribe_foreign_room", None) or getattr(streaming, "subscribe_symbol_room", None)
+    if ham and cac_ma_du_phong:
+        try:
+            for i in range(0, len(cac_ma_du_phong), 100):
+                ham(list(cac_ma_du_phong[i:i + 100]))
+                _t.sleep(0.3)
+            kq_room = f"{ham.__name__} {len(cac_ma_du_phong)} mã"
+        except Exception as e:                  # noqa: BLE001 - không để lỗi room làm hỏng giá/sổ lệnh
+            kq_room = f"lỗi đăng ký room: {e!r}"[:300]
+    else:
+        kq_room = "thư viện SSI không có hàm đăng ký room"
+    if ghi_su_kien:
+        ghi_su_kien("subscribe_room", kq_room)
+    cach += f"; {kq_room}"
     return cach
 
 

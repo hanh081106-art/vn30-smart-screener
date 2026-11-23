@@ -212,3 +212,33 @@ def test_nhap_so_lenh_chi_thay_khi_moi_hon(tmp_path):
                 "WHERE l.symbol = m.symbol AND l.trading_time >= m.trading_time)")
     kq = dict(may.execute("SELECT symbol, bid1 FROM quote_latest").fetchall())
     assert kq == {"AAA": 1, "BBB": 2, "CCC": 2}
+
+
+def test_room_ten_lop_khac_va_ten_truong_khac():
+    """Thư viện SSI đặt tên lớp/thuộc tính room khác dự kiến vẫn đọc được; không đọc được thì bỏ qua có lý do."""
+    from src.data.intraday import phan_tich_thong_diep
+
+    class RoomMessage:
+        symbol, trading_time = "FPT", "2026/11/23 09:40:00"
+        total_room, remain_room, buy_volume, sell_volume = 100.0, 40.0, 1200.0, 300.0
+    bang, d = phan_tich_thong_diep(RoomMessage())
+    assert bang == "rooms" and d["current_room"] == 40.0 and d["buy_quantity"] == 1200.0 and d["sell_quantity"] == 300.0
+
+    class ForeignRoomMessage:
+        symbol, trading_time = "FPT", "2026/11/23 09:40:00"
+        abc = 1
+    assert phan_tich_thong_diep(ForeignRoomMessage()) == (None, "room_khong_doc_duoc_truong")
+
+
+def test_dang_ky_room_rieng():
+    from src.data.intraday import dang_ky_toan_san
+    goi = []
+
+    class S:
+        def subscribe_board(self, b): goi.append(("board", b))
+        def subscribe_symbol(self, ds): goi.append(("sym", len(ds)))
+        def subscribe_foreign_room(self, ds): goi.append(("room", len(ds)))
+    su_kien = []
+    cach = dang_ky_toan_san(S(), [f"M{i}" for i in range(250)], lambda a, b: su_kien.append((a, b)))
+    assert [g for g in goi if g[0] == "room"] == [("room", 100), ("room", 100), ("room", 50)]
+    assert "subscribe_foreign_room 250 mã" in cach and su_kien[-1][0] == "subscribe_room"
