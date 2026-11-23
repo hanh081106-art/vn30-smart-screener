@@ -3618,6 +3618,39 @@ là "khối ngoại không giao dịch" (bằng 0) mà để trống: mã thiế
 
 
 # ======================= Trang: Tài khoản =======================
+_MAU_CHO = re.compile(r"\s*Vui lòng thử lại sau (\d+) giây\.")
+
+
+def bao_loi_dang_nhap(tb: str):
+    """Hiện thông báo lỗi đăng nhập / khôi phục. Nếu phải chờ thì có đồng hồ đếm ngược chạy ngay trên trình duyệt
+    (không tải lại trang), về 0 thì báo đã thử lại được."""
+    m = _MAU_CHO.search(tb or "")
+    if not m:
+        st.error(tb)
+        return
+    import streamlit.components.v1 as components
+    truoc = html.escape(tb[:m.start()].strip())
+    giay = int(m.group(1))
+    components.html(f"""<style>body{{margin:0;overflow:hidden}}</style>
+<div id="hop" style="font-family:'Source Sans Pro','Source Sans 3',sans-serif;font-size:15px;line-height:1.5;
+  padding:12px 16px;border-radius:8px;background:rgba(255,75,75,0.12);color:#ffb4b4;">
+  {truoc + ' ' if truoc else ''}<span id="cho">Vui lòng thử lại sau <b id="s">{giay}</b> giây.</span>
+</div>
+<script>
+(function(){{
+  const het = Date.now() + {giay} * 1000;
+  const s = document.getElementById('s'), cho = document.getElementById('cho'), hop = document.getElementById('hop');
+  function chay(){{
+    const con = Math.ceil((het - Date.now()) / 1000);
+    if (con > 0) {{ s.textContent = con; setTimeout(chay, 250); return; }}
+    cho.textContent = 'Bạn có thể thử lại ngay bây giờ.';
+    hop.style.background = 'rgba(33,195,84,0.12)'; hop.style.color = '#9ee6b4';
+  }}
+  chay();
+}})();
+</script>""", height=76)
+
+
 def form_dang_nhap(conn_u, khoa: str) -> bool:
     ss = st.session_state
     with st.form(f"dang_nhap_{khoa}"):
@@ -3630,7 +3663,7 @@ def form_dang_nhap(conn_u, khoa: str) -> bool:
                 da_luu = auth.doc_cai_dat(conn_u, ss["nguoi_dung"])
                 ss["cai_dat"] = chuan_hoa_cai_dat({**cai_dat_mac_dinh(), **da_luu})
                 return True
-            st.error(tb)
+            bao_loi_dang_nhap(tb)
     return False
 
 
@@ -3673,7 +3706,7 @@ def form_quen_mk(conn_u, khoa: str) -> bool:
                 return False
             ok, tb, ma_moi = auth.khoi_phuc_mat_khau(conn_u, ten, ma, mk)
             if not ok:
-                st.error(tb)
+                bao_loi_dang_nhap(tb)
                 return False
             ss["nguoi_dung"] = ten.strip()
             ss["cai_dat"] = chuan_hoa_cai_dat({**cai_dat_mac_dinh(), **auth.doc_cai_dat(conn_u, ss["nguoi_dung"])})
