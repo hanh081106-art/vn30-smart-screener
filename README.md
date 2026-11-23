@@ -16,8 +16,8 @@ hạng riêng**: **VN30** (30 mã lớn nhất) và **HOSE ngoài VN30**. Thanh 
 |---|---|---|
 | **Tổng quan** | VNINDEX, VN30, số mã tăng/giảm, giá trị khớp, khối ngoại, **bản đồ nhiệt theo ngành**, trạng thái thị trường, đà tăng/giảm 60 phiên | Đứng yên tại mốc kết thúc phiên gần nhất (11:30 hoặc 15:00), tự chuyển khi qua mốc mới |
 | **Bảng giá** | Chi tiết một mã ở đầu trang; bảng điện: 3 bước giá, khớp lệnh, cao/thấp, khối ngoại, OBI, nhịp thanh khoản (sắp xếp được, tô vàng khi đột biến từ 2x) | 3 giây |
-| **Chấm điểm & lọc** | Hồ sơ khẩu vị (Thận trọng / Cân bằng / Chủ động / Tùy chỉnh: trọng số 4 tiêu chí + giới hạn rủi ro dự báo); xếp hạng riêng VN30 và HOSE ngoài VN30 theo ngành, cột rủi ro dự báo nửa phiên tới, nhãn **MỚI/RỜI** nhóm 20% điểm cao nhất so với phiên trước; chi tiết mã có **diễn biến điểm 60 phiên** và **so sánh 2–3 mã**; tab **Danh mục của tôi** (mã đang giữ hoặc theo dõi, soi bằng cùng bộ lọc) | 3 giây |
-| **Dự báo & rủi ro** | Dự báo biên độ dao động nửa phiên tới (phiên chiều / sáng hôm sau) cho từng mã và VNINDEX, khoảng giá, mức rủi ro; **nửa phiên đang diễn ra: dự báo đã chốt so với thực tế đến giờ**; đối chiếu dự báo với thực tế | 3 giây, chốt 11:30 và 15:00 |
+| **Chấm điểm & lọc** | Hồ sơ khẩu vị (Thận trọng / Cân bằng / Chủ động / Tùy chỉnh: trọng số 4 tiêu chí + giới hạn rủi ro dự báo); xếp hạng riêng VN30 và HOSE ngoài VN30 theo ngành, cột rủi ro dự báo nửa phiên tới; điểm tổng = trung bình có trọng số 4 điểm tiêu chí (0–100); chi tiết mã có **diễn biến điểm 60 phiên** và **so sánh 2–3 mã**; tab **Danh mục của tôi** (cần đăng nhập; mã đang giữ hoặc theo dõi, soi bằng cùng bộ lọc) | 3 giây |
+| **Dự báo & rủi ro** | Dự báo biên độ dao động nửa phiên tới (phiên chiều / sáng hôm sau) cho từng mã và VNINDEX, khoảng giá, mức rủi ro; **nửa phiên đang diễn ra: dự báo đã chốt so với thực tế đến giờ**; bấm mã xem dự báo riêng của mã, bấm ngành xem cả ngành (độ tin cậy của dự báo ở trang Phương pháp & kiểm chứng) | 3 giây, chốt 11:30 và 15:00 |
 | **Phương pháp & kiểm chứng** | 3 tab: **Kết quả kiểm chứng** (công cụ nào trên web đáng tin, công cụ nào chưa, kiểm tra trên dữ liệu thật), **Cách tính và nguồn tham khảo**, **Tình trạng dữ liệu** | Tự cập nhật khi chốt nửa phiên (11:30, 15:00) và khi có số liệu cuối ngày |
 | **Tài khoản** | Khách xem đầy đủ; đăng nhập để tự lưu hồ sơ khẩu vị và Danh mục của tôi; đổi mật khẩu, xóa tài khoản | — |
 
@@ -89,7 +89,7 @@ SSI FastConnect API v3 ──REST──► src/ssi_api/client.py   (token, giớ
         │                                   │
         └──WebSocket HOSE──► src/data/intraday.py      src/data/collector.py + cleaning.py
                               (nến phút mọi mã;          (cổ phiếu HOSE, ngành ICB, tải tiếp được,
-                               VN30 từng giây cho H1)      làm sạch, chống trùng, giờ VN)
+                               VN30 từng giây cho H1)      làm sạch, chống trùng, UTC+7)
                                    ▼                         ▼
                          data/intraday.db           data/screener.db (SQLite)
                                    ▼                         ▼

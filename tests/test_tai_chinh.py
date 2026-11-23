@@ -71,7 +71,14 @@ def test_diem_chi_gom_4_tieu_chi_khong_gom_rui_ro():
     kq = tinh_diem(nt, config.BO_TRONG_SO["Cân bằng"])
     assert set(kq["s"]) == {"dong_luong", "thanh_khoan", "cung_cau", "khoi_ngoai"}
     d = kq["diem"].loc[lich[-1]].dropna()
-    assert d.min() == 0 and d.max() == 100
+    assert 0 <= d.min() and d.max() <= 100
+    # điểm tổng = trung bình có trọng số của các điểm tiêu chí (kiểm được bằng tay)
+    ma = d.index[0]
+    ts = config.BO_TRONG_SO["Cân bằng"]
+    co = {k: kq["s"][k].loc[lich[-1], ma] for k in ts if pd.notna(kq["s"][k].loc[lich[-1], ma])}
+    assert abs(d[ma] - sum(ts[k] * v for k, v in co.items()) / sum(ts[k] for k in co)) < 1e-9
+    # thứ tự xếp hạng giữ nguyên như thứ hạng phần trăm của điểm tổng
+    assert (kq["diem_hang"].loc[lich[-1]].dropna().rank() == d.rank()).all()
     # trọng số dồn hết vào động lượng -> thứ tự điểm tổng = thứ tự lợi suất 60 phiên
     kq2 = tinh_diem(nt, {"dong_luong": 1.0, "thanh_khoan": 0.0, "cung_cau": 0.0, "khoi_ngoai": 0.0})
     t = lich[-1]

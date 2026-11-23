@@ -94,12 +94,21 @@ table.tin-hieu td {{padding: 6px 8px; border-bottom: 1px solid var(--vien3); ver
 table.tin-hieu td.ten {{width: 120px; color: var(--phu);}}
 table.tin-hieu td.kq {{width: 90px; font-weight: 600;}}
 .ghi-chu {{font-size: 12px; color: var(--phu);}}
+/* Chú thích bảng giá: hai bảng nhỏ cạnh nhau */
+.bang-chu-giai {{display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px;}}
+.bang-chu-giai table {{border-collapse: collapse; flex: 1 1 380px;}}
+.bang-chu-giai th {{text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--phu);
+  padding: 4px 8px; border-bottom: 1px solid var(--vien);}}
+.bang-chu-giai td {{padding: 5px 8px; border-bottom: 1px solid var(--vien4); color: var(--chu-nhat); vertical-align: top;}}
+.bang-chu-giai td:first-child {{white-space: nowrap; width: 90px;}}
 /* Rê chuột vào mã: hiện sàn - tên công ty */
 .co-ten {{position: relative; cursor: default;}}
 .co-ten:hover::after {{content: attr(data-ten); position: absolute; left: 0; top: calc(100% + 6px); z-index: 60;
   background: #2a3142; color: #e5e7eb; border: 1px solid #3a4255; padding: 6px 11px; border-radius: 6px;
   font-size: 12.5px; font-weight: 500; white-space: nowrap; box-shadow: 0 6px 16px rgba(0,0,0,.45); pointer-events: none;
   letter-spacing: 0; text-transform: none;}}
+/* khung ẩn chứa mã cuộn trang: không chiếm chỗ */
+div[data-testid="stElementContainer"]:has(iframe[height="0"]) {{display: none;}}
 /* Nhãn Khách / tài khoản ở góc phải trên cùng; bấm để mở trang Tài khoản */
 div[class*="st-key-nhan_tk_"] {{position: fixed; top: 12px; right: 18px; z-index: 1000002; width: auto !important;}}
 div[class*="st-key-nhan_tk_"] button {{min-height: 34px; height: 34px; padding: 0 14px; border-radius: 999px;

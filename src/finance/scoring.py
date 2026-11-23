@@ -6,8 +6,11 @@ Quy trình cho mỗi phiên t (chỉ dùng dữ liệu đến phiên t):
 2. Điểm từng tiêu chí = thứ hạng phần trăm trong nhóm, đổi ra 0-100: mã tốt nhất nhóm 100, kém nhất 0. Dùng thứ hạng
    thay cho giá trị tuyệt đối nên thang đo khác nhau giữa các tiêu chí và giữa hai nhóm không gây lệch, và một giá trị
    cực đoan không chi phối điểm.
-3. Điểm tổng = trung bình có trọng số các điểm tiêu chí hiện có, rồi cũng đổi ra thứ hạng 0-100 trong nhóm (100 = mạnh
-   nhất nhóm). Thiếu tiêu chí không bắt buộc (cung cầu / khối ngoại) thì chia lại trọng số trên phần còn lại VÀ ghi chú.
+3. Điểm tổng = trung bình có trọng số các điểm tiêu chí hiện có (vẫn thang 0-100, người dùng tự kiểm được: ví dụ
+   4 tiêu chí 50, 21, 18, 4 chia đều thì điểm tổng 23). Thứ hạng trong nhóm xếp theo điểm tổng này. Thiếu tiêu chí
+   không bắt buộc (cung cầu / khối ngoại) thì chia lại trọng số trên phần còn lại VÀ ghi chú.
+   (Bản trước đổi điểm tổng ra thứ hạng phần trăm lần nữa: thứ tự xếp hạng y hệt, nhưng mã kém nhất nhóm luôn 0 điểm dù
+   các điểm tiêu chí không bằng 0, gây khó hiểu; nay bỏ bước đó.)
 4. Cần >= 10 mã đủ điều kiện trong phiên, nếu không thì cả phiên không xếp hạng.
 """
 import numpy as np
@@ -45,7 +48,7 @@ def tinh_diem(nt: dict, trong_so: dict, nguong_adtv: float = config.NGUONG_ADTV_
     tu = sum(trong_so[k] * s[k].fillna(0) for k in NHAN_TO)
     mau = sum(trong_so[k] * s[k].notna() for k in NHAN_TO)
     tb = (tu / mau.replace(0, np.nan)).where(mask)
-    return {"diem": diem_phan_vi(tb, mask), "diem_tb": tb, "s": s,
+    return {"diem": tb, "diem_hang": diem_phan_vi(tb, mask), "s": s,
             "z": {k: (v - 50) / 50 for k, v in s.items()}, "mask": mask}
 
 

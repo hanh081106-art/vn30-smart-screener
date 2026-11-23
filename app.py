@@ -9,6 +9,7 @@ Chạy:  streamlit run app.py      (hoặc bấm đúp CHAY_WEB.bat)
 """
 import contextlib
 import html
+import json
 import os
 import time
 import shutil
@@ -72,25 +73,40 @@ KHOANG = {"1 tháng": 21, "3 tháng": 63, "6 tháng": 126, "1 năm": 250, "Tất
 TOAN_BO = config.MA_TOAN_BO
 NHOM = config.NHOM_XEP_HANG                      # {"VN30": "VN30", "NGOAI_VN30": "HOSE ngoài VN30"}
 CHU_KY_LAM_MOI = 3                               # giây: mọi trang tự cập nhật
-PHIEN_BAN_MO_HINH = "hose-2nhom-4tieuchi-1"               # đổi khi đổi cách tính -> không dùng lại kết quả đã lưu của bản cũ
+PHIEN_BAN_MO_HINH = "hose-2nhom-4tieuchi-2"               # đổi khi đổi cách tính -> không dùng lại kết quả đã lưu của bản cũ
 TRANG = ["Tổng quan", "Bảng giá", "Chấm điểm & lọc", "Dự báo & rủi ro", "Phương pháp & kiểm chứng", "Tài khoản"]
 DO_TRE = ("Độ trễ: giá khớp, sổ lệnh, khối ngoại (SSI đẩy trực tiếp) khoảng 3–5 giây; chỉ số VNINDEX, VN30 tới khoảng "
           "1 phút; phần lịch sử cập nhật vài phút sau 15:00.")
 
 
 # ======================= Tiện ích =======================
-def ve(fig, cao=None):
+# Thanh công cụ của biểu đồ: luôn hiện ở góc phải trên, chỉ giữ phóng to, thu nhỏ, kéo, và "Reset axes" (biểu tượng
+# ngôi nhà) để về kích cỡ ban đầu. Nhấp đúp vào biểu đồ cũng về kích cỡ ban đầu.
+CAU_HINH_BIEU_DO = {"displayModeBar": True, "displaylogo": False, "scrollZoom": False, "doubleClick": "reset",
+                    "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines", "toImage",
+                                               "hoverClosestCartesian", "hoverCompareCartesian"]}
+
+
+def ve(fig, cao=None, cau_hinh=None):
+    le = dict(l=8, r=8, t=36, b=8)
+    try:                                  # biểu đồ đã tự đặt lề (vd bản đồ nhiệt) thì giữ lề đó
+        m = fig.layout.margin
+        if m.b is not None or m.t is not None:
+            le = dict(l=m.l, r=m.r, t=m.t, b=m.b)
+    except AttributeError:
+        pass
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                      margin=dict(l=8, r=8, t=36, b=8), hovermode=getattr(fig.layout, "hovermode", None) or "x unified",
+                      margin=le, hovermode=getattr(fig.layout, "hovermode", None) or "x unified",
                       font=dict(size=12, color="#cbd5e1"),
                       legend=dict(orientation="h", y=1.1, x=0, bgcolor="rgba(0,0,0,0)"),
                       title=dict(font=dict(size=13, color="#e5e7eb")), **({"height": cao} if cao else {}))
     fig.update_xaxes(showgrid=False, linecolor="#2a3142")
     fig.update_yaxes(gridcolor="#1f2633", zerolinecolor="#3a4255")
+    ch = cau_hinh or CAU_HINH_BIEU_DO
     try:
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+        st.plotly_chart(fig, width="stretch", config=ch)
     except TypeError:
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(fig, use_container_width=True, config=ch)
 
 
 def bang(df, chon_ma_key=None, **kw):
@@ -192,6 +208,77 @@ def bo_gio_nghi(fig):
 
 def mau_dau(gia_tri):
     return np.where(np.asarray(gia_tri, dtype=float) >= 0, ui.TANG, ui.GIAM)
+
+
+def cuon_len_dau_trang(moc: str = None):
+    """Đưa trang về đầu (khi mở phần chi tiết của một mã), hoặc tới mốc `moc` (id một thẻ trên trang, trừ chỗ thanh
+    điều hướng cố định), để người dùng không phải tự cuộn tìm."""
+    try:
+        import streamlit.components.v1 as components
+        ss = st.session_state
+        ss["_lan_cuon"] = ss.get("_lan_cuon", 0) + 1         # nội dung khác mỗi lần -> mã chạy lại
+        components.html(f"""<script>/*{ss["_lan_cuon"]}*/
+            const D = window.parent.document;
+            const moc = {json.dumps(moc)};
+            function cuon() {{
+              const m = moc ? D.getElementById(moc) : null;
+              for (const e of D.querySelectorAll('[data-testid="stMain"], [data-testid="stAppViewContainer"], section.main')) {{
+                if (m) {{
+                  const y = m.getBoundingClientRect().top - e.getBoundingClientRect().top + e.scrollTop - 150;
+                  e.scrollTo({{top: Math.max(y, 0), behavior: "instant"}});
+                }} else e.scrollTo({{top: 0, behavior: "instant"}});
+              }}
+              if (!m) window.parent.scrollTo(0, 0);
+            }}
+            cuon(); setTimeout(cuon, 250);</script>""", height=0)
+    except Exception:
+        pass
+
+
+# Nút Back/Forward của trình duyệt: Streamlit chỉ đổi địa chỉ (?trang=...) mà không vẽ lại trang. Đoạn mã này gắn
+# một lần vào trang chính: khi địa chỉ đổi do Back/Forward thì bấm hộ đúng mục trên thanh điều hướng (giữ nguyên phiên
+# làm việc, không tải lại trang nên không mất cài đặt của Khách).
+_JS_NUT_QUAY_LAI = r"""
+(function () {
+  const W = window, D = document;
+  if (W.__ssQuayLai) return;
+  W.__ssQuayLai = true;
+  // Bản đồ nhiệt: chặn việc bấm vào ô (Plotly mặc định phóng to ô được bấm, với một mã thì chỉ còn một ô kín màn hình,
+  // không có ích). Chặn ở pha bắt sự kiện nên rê chuột xem chi tiết vẫn hoạt động.
+  for (const loai of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend']) {
+    D.addEventListener(loai, function (e) {
+      const t = e.target;
+      if (t && t.closest && t.closest('.treemaplayer')) { e.stopPropagation(); if (loai === 'click') e.preventDefault(); }
+    }, true);
+  }
+  W.addEventListener('popstate', function () {
+    const trang = new URLSearchParams(W.location.search).get('trang');
+    if (!trang) return;
+    const nhom = D.querySelector('.st-key-trang_hien_tai');
+    if (!nhom) return;
+    for (const nhan of nhom.querySelectorAll('label')) {
+      if ((nhan.textContent || '').trim() === trang) {
+        const o = nhan.querySelector('input');
+        if (o && !o.checked) nhan.click();
+        return;
+      }
+    }
+  });
+})();
+"""
+
+
+def gan_nut_quay_lai():
+    try:
+        import json as _json
+        import streamlit.components.v1 as components
+        components.html('<script>(function(){const P = window.parent.document;'
+                        'if (P.getElementById("ma-quay-lai")) return;'
+                        'const s = P.createElement("script"); s.id = "ma-quay-lai";'
+                        f's.textContent = {_json.dumps(_JS_NUT_QUAY_LAI).replace("</", "<\\/")};'
+                        'P.body.appendChild(s);})();</script>', height=0)
+    except Exception:
+        pass
 
 
 def chuyen_den_co_phieu(ma):
@@ -575,8 +662,24 @@ def doi_danh_muc(ma, them: bool, so_luong=None):
     luu_neu_dang_nhap()
 
 
+def la_khach() -> bool:
+    return not st.session_state.get("nguoi_dung")
+
+
+def _sang_tai_khoan():
+    st.session_state["_chuyen_trang"] = "Tài khoản"
+
+
 def nut_danh_muc(ma, khoa):
-    """Nút Thêm vào / Bỏ khỏi Danh mục của tôi (dùng ở chi tiết mã)."""
+    """Nút Thêm vào / Bỏ khỏi Danh mục của tôi (dùng ở chi tiết mã). Danh mục dành cho tài khoản: Khách được mời đăng
+    nhập (tách bạch Khách - chỉ xem, và tài khoản - lưu danh mục, hồ sơ)."""
+    if la_khach():
+        if st.button(f"Đăng nhập để thêm {ma} vào Danh mục", key=f"them_dm_{khoa}",
+                     help="Danh mục của tôi dành cho tài khoản: đăng nhập hoặc đăng ký (miễn phí) để thêm mã và lưu "
+                          "cho lần sau."):
+            _sang_tai_khoan()
+            st.rerun()                     # cả trang (nút có thể nằm trong khu tự cập nhật)
+        return
     if ma in ma_danh_muc():
         if st.button(f"Bỏ {ma} khỏi Danh mục của tôi", key=f"bo_dm_{khoa}"):
             doi_danh_muc(ma, False)
@@ -645,10 +748,14 @@ def bo_loc_pham_vi(dm: pd.DataFrame, khoa: str, co_nhom: bool = True) -> pd.Data
                                             index=ds_tk.index(loc.get("thanh_khoan")) if loc.get("thanh_khoan") in ds_tk else 0,
                                             key=f"{khoa}_tk")
     so_td = len(ma_danh_muc())
-    loc["theo_doi"] = c[i + 2].checkbox(f"Chỉ Danh mục của tôi ({so_td})", value=loc.get("theo_doi", False),
-                                        key=f"{khoa}_td",
-                                        help="Các mã trong Danh mục của tôi (tab ở trang Chấm điểm & lọc). Khách cũng dùng "
-                                             "được; đăng nhập để tự lưu cho lần sau.")
+    if la_khach():
+        loc["theo_doi"] = False
+        c[i + 2].checkbox("Chỉ Danh mục của tôi", value=False, key=f"{khoa}_td", disabled=True,
+                          help="Danh mục của tôi dành cho tài khoản: đăng nhập để dùng bộ lọc này.")
+    else:
+        loc["theo_doi"] = c[i + 2].checkbox(f"Chỉ Danh mục của tôi ({so_td})", value=loc.get("theo_doi", False),
+                                            key=f"{khoa}_td",
+                                            help="Các mã trong Danh mục của tôi (tab ở trang Chấm điểm & lọc).")
     d = dm
     if co_nhom and NHOM_LOC.get(loc["nhom"]) == "VN30":
         d = d[d["la_vn30"]]
@@ -669,6 +776,28 @@ def bo_loc_pham_vi(dm: pd.DataFrame, khoa: str, co_nhom: bool = True) -> pd.Data
 
 
 # ======================= Thanh trạng thái (tự làm mới) =======================
+from datetime import datetime as _dt, time as _gio
+PHA_KHOP_LENH = ("sang", "chieu")
+
+
+def pha_phien(t=None):
+    """Giai đoạn của ngày giao dịch HOSE theo giờ UTC+7: (khóa, nhãn). Khớp lệnh liên tục 9:00–11:30 và 13:00–14:30,
+    ATC 14:30–14:45 (gộp vào phiên chiều), sau 14:45 chỉ còn thỏa thuận."""
+    t = t or gio_vn()
+    if t.weekday() >= 5:
+        return "dong", "Ngoài giờ giao dịch (cuối tuần)"
+    g = t.time()
+    if g < _gio(9, 0):
+        return "chua_mo", "Chưa mở phiên (mở cửa lúc 9:00)"
+    if g < _gio(11, 30):
+        return "sang", "Phiên sáng"
+    if g < _gio(13, 0):
+        return "trua", "Nghỉ trưa (phiên chiều mở lúc 13:00)"
+    if g < _gio(14, 45):
+        return "chieu", "Phiên chiều"
+    return "dong", "Đã đóng cửa"
+
+
 @st.fragment(run_every=CHU_KY_LAM_MOI)
 def thanh_trang_thai(du, dv):
     """Thanh trên cùng. Mỗi 3 giây: cập nhật giờ, trạng thái kết nối; khi luồng nền tải xong dữ liệu ngày mới thì vẽ
@@ -685,7 +814,16 @@ def thanh_trang_thai(du, dv):
                    "lỗi": ("#ef4444", "Lỗi kết nối"), "ngoài giờ giao dịch": ("#8b93a7", "Ngoài giờ giao dịch")}
         mau, chu = bang_tt.get(sm["trang_thai"], ("#8b93a7", sm["trang_thai"]))
         cuoi = dv.bo_ghi.lan_cuoi_nhan[11:19] if dv.bo_ghi and dv.bo_ghi.lan_cuoi_nhan else "—"
-        chi_tiet = f"thông điệp cuối {cuoi} · dữ liệu ngày đến phiên {phien}"
+        pha, nhan_pha = pha_phien()
+        if sm["trang_thai"] in ("connected", "reconnected", "ngoài giờ giao dịch"):
+            if pha not in PHA_KHOP_LENH:            # kết nối vẫn mở nhưng sàn không khớp lệnh: không gọi là "trực tiếp"
+                mau, chu = "#8b93a7", nhan_pha
+            elif cuoi != "—" and (gio_vn().replace(tzinfo=None) - _dt.strptime(
+                    f"{gio_vn():%Y-%m-%d} {cuoi}", "%Y-%m-%d %H:%M:%S")).total_seconds() > 120:
+                mau, chu = "#eab308", f"{nhan_pha} · chưa nhận dữ liệu mới"
+            else:
+                chu = f"Trực tiếp · {nhan_pha.lower()}"
+        chi_tiet = f"cập nhật lần cuối {cuoi} · dữ liệu ngày đến phiên {phien}"
         if cn["trang_thai"] == "lỗi":
             thu_lai = f", tự thử lại sau {cn['thu_lai_sau']} giây" if cn.get("thu_lai_sau") else ""
             if cn.get("du_lieu_du"):          # dữ liệu đã đủ tới phiên gần nhất: chỉ là chưa kết nối được, không phải lỗi số liệu
@@ -702,7 +840,7 @@ def thanh_trang_thai(du, dv):
             st.rerun()
     html_md(f'<div class="thanh-tren"><div><b>SMART SCREENER</b> &nbsp;·&nbsp; HOSE · {so_ma} cổ phiếu '
             f'&nbsp;·&nbsp; nguồn SSI FastConnect</div><div><span class="cham" style="background:{mau}"></span>'
-            f'<b>{chu}</b> &nbsp;·&nbsp; {chi_tiet} &nbsp;·&nbsp; {gio} (giờ VN)</div></div>')
+            f'<b>{chu}</b> &nbsp;·&nbsp; {chi_tiet} &nbsp;·&nbsp; {gio} (UTC+7)</div></div>')
 
 
 def the_tai_khoan() -> str:
@@ -870,7 +1008,8 @@ def ve_the_chi_so(du, ten, cs, anh, ngay):
             fig.add_hline(y=cs["tham_chieu"], line_dash="dot", line_color=mbd("tc"), line_width=1)
         bo_gio_nghi(fig)
         fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                          margin=dict(l=0, r=0, t=2, b=0), height=95, showlegend=False, hovermode="x")
+                          margin=dict(l=0, r=0, t=2, b=0), height=95, showlegend=False, hovermode="x",
+                          dragmode=False)                  # biểu đồ nhỏ: không cho phóng to nhầm
         fig.update_xaxes(visible=False)
         fig.update_yaxes(visible=False)
         try:
@@ -980,8 +1119,9 @@ def trang_tong_quan(du, tt_hose):
 
     ve_ban_do_nhiet(anh, du["danh_muc"].set_index("symbol"), f"Bản đồ nhiệt theo ngành · {moc['nhan'].lower()}")
     st.caption("Mỗi ô là một mã HOSE có giao dịch, gom theo ngành ICB: diện tích theo giá trị khớp lệnh, màu theo % thay "
-               "đổi so với tham chiếu (đỏ giảm, xám đứng giá, xanh tăng; đậm nhất ở ±5%). Rê chuột để xem chi tiết. "
-               "Bản đồ đứng yên tại cùng mốc với cả trang.")
+               "đổi so với tham chiếu (đỏ giảm, xám đứng giá, xanh tăng; đậm nhất ở ±5%). Rê chuột vào một ô "
+               "để xem tên công ty, % thay đổi và giá trị khớp; muốn xem kỹ một mã, gõ mã vào ô Tìm mã. Bản đồ đứng yên "
+               "tại cùng mốc với cả trang.")
     trai, phai = st.columns([5, 7])
     with trai:
         khu_trang_thai_thi_truong(du, tt_hose, ngay)
@@ -1160,29 +1300,50 @@ def nhom_cua_ma(du, ma):
     return "VN30" if ma in dm.index and dm.loc[ma, "la_vn30"] else "NGOAI_VN30"
 
 
+CHU_GIAI_BANG_GIA = (
+    '<div class="bang-chu-giai">'
+    '<table><tr><th colspan="2">Màu của giá</th></tr>'
+    '<tr><td><span class="tang">xanh lá</span></td><td>tăng so với giá tham chiếu</td></tr>'
+    '<tr><td><span class="giam">đỏ</span></td><td>giảm so với giá tham chiếu</td></tr>'
+    '<tr><td><span class="tc">vàng</span></td><td>bằng giá tham chiếu (giá đóng cửa phiên trước)</td></tr>'
+    '<tr><td><span class="tran">tím</span></td><td>giá trần (tham chiếu +7%)</td></tr>'
+    '<tr><td><span class="san">xanh lam</span></td><td>giá sàn (tham chiếu −7%)</td></tr></table>'
+    '<table><tr><th colspan="2">Cột và ký hiệu</th></tr>'
+    '<tr><td><b>Đơn vị</b></td><td>giá: nghìn đồng · KL: cổ phiếu</td></tr>'
+    '<tr><td><b>OBI</b></td><td>(KL đặt mua 3 bước − KL đặt bán 3 bước) / tổng; từ −1 (áp lực bán) đến +1 (áp lực mua)'
+    '</td></tr>'
+    '<tr><td><b>Nhịp TK</b></td><td>giá trị đã khớp ÷ (thanh khoản bình quân 20 phiên × phần thời gian giao dịch đã qua); '
+    '&gt; 1 là sôi động hơn bình thường, <span class="tc"><b>từ 2x</b></span> là đột biến (tô vàng)</td></tr>'
+    '<tr><td><b>Room còn</b></td><td>phần room khối ngoại còn được mua, % tổng room</td></tr>'
+    '<tr><td><b>*</b></td><td>chưa có sổ lệnh của mã trong phiên</td></tr></table></div>')
+
+
 def trang_bang_gia(du, tt_nhom):
     st.markdown("## Bảng giá")
-    khu_bang_chi_so(du)
-    # ---- Chi tiết một mã: đặt TRÊN bảng giá cho dễ xem ----
     dm = du["danh_muc"].set_index("symbol")
     ss = st.session_state
     ma = ss.get("ma_chon")
+    # ---- Chế độ xem MỘT mã: chỉ hiện phần của mã đó ----
     if ma in dm.index:
+        if ss.get("_bg_da_cuon") != ma:                  # vừa mở chi tiết mã: đưa trang về đầu
+            ss["_bg_da_cuon"] = ma
+            cuon_len_dau_trang()
+        c = st.columns([1.6, 1.4, 1.3, 4.5], vertical_alignment="center")
+        if c[0].button("← Quay lại bảng giá", key="bg_dong"):
+            ss["ma_chon"] = ss["_bg_da_cuon"] = None
+            st.rerun()
+        if c[1].button("Xem chấm điểm →", key="bg_sang_cd"):
+            mo_chi_tiet_cham_diem(du, ma, "Bảng giá")
+        if c[2].button("Xem dự báo →", key="bg_sang_db"):
+            ss["db_ma_xem"], ss["_chuyen_trang"] = ma, "Dự báo & rủi ro"
+            st.rerun()
         with st.container(border=True):
-            c = st.columns([1.3, 1.3, 1, 5], vertical_alignment="center")
-            if c[0].button("Xem chấm điểm →", key="bg_sang_cd"):
-                mo_chi_tiet_cham_diem(du, ma, "Bảng giá")
-            if c[1].button("Xem dự báo →", key="bg_sang_db"):
-                ss["db_ma_xem"], ss["_chuyen_trang"] = ma, "Dự báo & rủi ro"
-                st.rerun()
-            if c[2].button("Đóng", key="bg_dong"):
-                ss["ma_chon"] = None
-                st.rerun()
             khu_chi_tiet_ma(du, ma, tt_nhom[nhom_cua_ma(du, ma)])
-    else:
-        ss["ma_chon"] = None
-        html_md('<div class="ghi-chu" style="margin:2px 0 6px">Gõ mã vào ô <b>Tìm mã</b> ở góc phải trên để xem giá, sổ '
-                'lệnh và biểu đồ trong ngày của một mã.</div>')
+        return
+    ss["ma_chon"] = ss["_bg_da_cuon"] = None
+    khu_bang_chi_so(du)
+    html_md('<div class="ghi-chu" style="margin:2px 0 6px">Gõ mã vào ô <b>Tìm mã</b> ở góc phải trên để xem giá, sổ '
+            'lệnh và biểu đồ trong ngày của một mã.</div>')
     # ---- Bộ lọc và bảng giá ----
     d = bo_loc_pham_vi(du["danh_muc"], "bg")
     c = st.columns([1.4, 1, 3])
@@ -1190,13 +1351,8 @@ def trang_bang_gia(du, tt_nhom):
                                          "% thay đổi (thấp → cao)", "Nhịp TK (sôi động nhất)", "OBI (cao → thấp)",
                                          "Mã (A → Z)"], key="bg_sx")
     so_dong = c[1].selectbox("Số dòng", [30, 50, 100, 200, "Tất cả"], index=1, key="bg_sd")
-    html_md('<div class="chu-giai">Đơn vị giá: nghìn đồng · '
-            '<span class="tang">xanh lá</span> tăng · <span class="giam">đỏ</span> giảm · '
-            '<span class="tc">vàng</span> tham chiếu · <span class="tran">tím</span> trần · <span class="san">xanh lam</span> sàn · '
-            '<b>OBI</b> = (KL đặt mua 3 bước − KL đặt bán 3 bước) / tổng, từ −1 (áp lực bán) đến +1 (áp lực mua) · '
-            '<b>Nhịp TK</b> = giá trị đã khớp ÷ (ADTV20 × tỷ lệ thời gian giao dịch đã qua), &gt; 1 là sôi động hơn '
-            'bình thường, <span class="tc"><b>từ 2x</b></span> là đột biến (tô vàng) · <b>*</b> chưa có sổ lệnh của mã '
-            'trong phiên</div>')
+    with st.expander("Chú thích bảng giá: màu của giá và ý nghĩa các cột", expanded=True):
+        html_md(CHU_GIAI_BANG_GIA)
     khu_bang_gia(du, tt_nhom, list(d["symbol"]), sap_xep, so_dong)
 
 
@@ -1240,9 +1396,18 @@ def khu_bang_gia(du, tt_nhom, cac_ma, sap_xep, so_dong):
                        tp["nen_cuoi"]["ts"].max() if not tp["nen_cuoi"].empty else None] if x is not None]
     moi_nhat = max(moc) if moc else None
     if la_hom_nay(ngay) and moi_nhat is not None:
-        trang_thai = f"cập nhật {moi_nhat.strftime('%H:%M:%S')}"
-        if trong_gio_giao_dich() and (gio_vn() - moi_nhat.to_pydatetime()).total_seconds() > 120:
-            st.error("Dữ liệu trong phiên đã ngừng cập nhật hơn 2 phút. Bảng dưới đây không phản ánh trạng thái hiện tại.")
+        luc = moi_nhat.strftime('%H:%M:%S')
+        pha, nhan_pha = pha_phien()
+        if pha in PHA_KHOP_LENH:
+            trang_thai = f"cập nhật {luc}"
+            tre = (gio_vn().replace(tzinfo=None) - moi_nhat.to_pydatetime().replace(tzinfo=None)).total_seconds()
+            if tre > 120:
+                st.warning(f"Đang {nhan_pha.lower()} nhưng chưa nhận dữ liệu mới từ SSI kể từ {luc}; web đang tự kết nối "
+                           f"lại. Bảng dưới đây là số liệu lúc {luc}.")
+        else:
+            trang_thai = f"{nhan_pha} · ngừng cập nhật lúc {luc}"
+            html_md(f'<div class="the" style="padding:8px 14px;margin-bottom:6px"><b>{nhan_pha}</b> · bảng giá đứng ở '
+                    f'lần cập nhật cuối lúc <b>{luc}</b>, sẽ chạy lại khi phiên kế tiếp mở cửa.</div>')
     else:
         trang_thai = f"phiên {ngay} (phiên gần nhất có dữ liệu)"
     so_co_gia = int(df_day["price"].notna().sum()) if "price" in df_day else 0
@@ -1574,12 +1739,20 @@ def o_doi(doi):
 
 
 def di_den(**xem):
+    """Chuyển giữa bảng tổng hợp (cấp 1), một ngành (cấp 2), một mã (cấp 3). Vào/ra chế độ chi tiết thì vẽ lại cả trang
+    (phần hồ sơ, độ tin cậy ở đầu trang chỉ hiện ở bảng tổng hợp); đi trong chế độ chi tiết thì chỉ vẽ lại khu này."""
+    cu = st.session_state.get("cd_xem", {}).get("cap", 1)
     st.session_state["cd_xem"] = xem
+    if (cu > 1) != (xem.get("cap", 1) > 1):
+        st.rerun()
     st.rerun(scope="fragment")
 
 
 def trang_cham_diem(du, tt_nhom, phien_ban):
     st.markdown("## Chấm điểm & lọc")
+    if st.session_state.get("cd_xem", {}).get("cap", 1) > 1:       # đang xem chi tiết: chỉ hiện phần chi tiết
+        khu_cham_diem(du, tt_nhom, trong_so_hien_tai(), nguong_hien_tai(), phien_ban)
+        return
     khu_ho_so()
     khu_do_tin_cay(phien_ban)
     with st.expander("Cách chấm điểm: 4 tiêu chí, thang 0–100"):
@@ -1592,7 +1765,7 @@ def trang_cham_diem(du, tt_nhom, phien_ban):
             "Roll & Subrahmanyam, 2002) |\n"
             "| Khối ngoại | Nước ngoài mua hay bán ròng | Mua ròng bình quân 10 phiên / thanh khoản (Vo, 2017) |\n\n"
             "Mỗi tiêu chí được **xếp hạng trong nhóm** rồi đổi ra **0–100** (mã tốt nhất nhóm 100, kém nhất 0). Điểm tổng "
-            "là trung bình có trọng số của 4 điểm, cũng đổi ra thứ hạng 0–100 trong nhóm. **VN30 và HOSE ngoài VN30 chấm "
+            "là **trung bình có trọng số của 4 điểm** đó (vẫn 0–100); thứ hạng trong nhóm xếp theo điểm tổng. **VN30 và HOSE ngoài VN30 chấm "
             "riêng**, không so mã nhỏ với mã lớn. Trong phiên, điểm **tạm tính** từ giá và khối ngoại trực tiếp (động "
             "lượng, khối ngoại thay đổi; thanh khoản và cung cầu theo phiên đã xong vì số liệu đặt lệnh cả ngày chỉ có "
             "sau phiên); chốt sau 15:00.")
@@ -1740,18 +1913,17 @@ def khu_cham_diem(du, tt_nhom, ws, nguong_hose, phien_ban):
         ss["cd_tab"] = ss["_cd_tab_luu"]
     elif "cd_tab" not in ss:                            # trạng thái widget bị dọn khi rời trang: giữ tab đang xem
         ss["cd_tab"] = ss.get("_cd_tab_luu", "Xếp hạng")
-    tab = st.radio("Phần xem", ["Xếp hạng", "Danh mục của tôi"], horizontal=True, key="cd_tab",
-                   label_visibility="collapsed")
+    if xem["cap"] > 1:                                  # chế độ chi tiết: không hiện thanh chọn phần xem
+        tab = ss.get("_cd_tab_luu", "Xếp hạng")
+        ss.pop("cd_tab", None)
+    else:
+        tab = st.radio("Phần xem", ["Xếp hạng", "Danh mục của tôi"], horizontal=True, key="cd_tab",
+                       label_visibility="collapsed")
     ss["_cd_tab_luu"] = tab
     if ss.get("_cd_tab_cu") not in (None, tab) and not xem.get("tu"):
         xem = ss["cd_xem"] = {"cap": 1}                 # đổi phần xem: về đầu phần đó
     ss["_cd_tab_cu"] = tab
-    from src.finance.tin_hieu import so_sanh_top, top_cua_nhom
-    moi, thay_doi = {}, {}                              # mã MỚI vào / vừa RỜI nhóm 20% điểm cao nhất so với phiên trước
-    for g in NHOM:
-        cu, ngay_cu = top_phien_truoc(du, tt_nhom[g], g, nguong_nhom(g, nguong_hose), rr, gh, bang[g][2])
-        vao, roi = so_sanh_top(cu, top_cua_nhom(bang[g][0]))
-        moi[g], thay_doi[g] = set(vao), (vao, roi, ngay_cu)
+    moi = {g: frozenset() for g in NHOM}                # (đã bỏ nhãn MỚI/RỜI so với phiên trước: dễ gây hiểu nhầm)
     nhan, dang_phien = bang["VN30"][1], bang["VN30"][2]
     nhan_rr = (f'rủi ro = dự báo dao động {TEN_BUOI[mt["buoi"]]} {mt["ngay"][8:10]}/{mt["ngay"][5:7]}' if rr is not None
                else "chưa có dự báo rủi ro (thiếu lịch sử nửa phiên), hồ sơ chỉ áp dụng trọng số")
@@ -1759,29 +1931,42 @@ def khu_cham_diem(du, tt_nhom, ws, nguong_hose, phien_ban):
             + (f'<b>cập nhật lần cuối {gio_vn():%H:%M:%S}</b>, tự cập nhật mỗi {CHU_KY_LAM_MOI} giây (giá trễ khoảng 3–5 giây so với sàn)' if dang_phien
              else 'không đổi đến phiên sau') + '</div>')
     # ---- đường dẫn quay lại ----
+    vi_tri = (xem["cap"], xem.get("nhom"), xem.get("nganh"), xem.get("ma"))
+    html_md('<div id="moc-cham-diem"></div>')
+    if xem["cap"] > 1 and ss.get("_cd_da_cuon") != vi_tri:     # vừa mở ngành / mã: cuộn tới đầu phần này
+        cuon_len_dau_trang("moc-cham-diem")
+    ss["_cd_da_cuon"] = vi_tri
     if xem["cap"] > 1 and xem.get("tu"):
         c = st.columns([2.6, 8], vertical_alignment="center")
         with c[0]:
-            if st.button(f"← Quay lại {xem['tu']}", key="lk_bc_quay"):
+            if st.button(f"← Quay lại {xem['tu']}", key="bc_quay"):
                 tu = xem["tu"]
                 ss["cd_xem"] = {"cap": 1}
                 if tu in TRANG:
                     ss["_chuyen_trang"] = tu
-                    st.rerun()
-                st.rerun(scope="fragment")
+                st.rerun()
     elif xem["cap"] > 1:
-        c = st.columns([1.6, 0.15, 2.4, 0.15, 1.2, 6], vertical_alignment="center")
+        # nút Quay lại rõ ràng (lùi một bậc: mã -> ngành -> tổng hợp) + đường dẫn bấm được ở bên cạnh
+        len_mot_bac = xem["cap"] == 3 and xem.get("nganh")
+        c = st.columns([1.3, 1.6, 0.15, 2.4, 0.15, 1.2, 4.5], vertical_alignment="center")
         with c[0]:
+            if st.button("← Quay lại", key="bc_quay_bac",
+                         help="Về danh sách ngành " + xem["nganh"] if len_mot_bac else "Về bảng tổng hợp theo ngành"):
+                if len_mot_bac:
+                    di_den(cap=2, nhom=xem["nhom"], nganh=xem["nganh"])
+                else:
+                    di_den(cap=1)
+        with c[1]:
             if st.button("Tổng hợp theo ngành", key="lk_bc_tong"):
                 di_den(cap=1)
         if xem.get("nganh"):
-            c[1].markdown("›")
-            with c[2]:
+            c[2].markdown("›")
+            with c[3]:
                 if st.button(xem["nganh"], key="lk_bc_nganh"):
                     di_den(cap=2, nhom=xem["nhom"], nganh=xem["nganh"])
         if xem["cap"] == 3:
-            c[3].markdown("›")
-            c[4].markdown(f"**{xem['ma']}**")
+            c[4].markdown("›")
+            c[5].markdown(f"**{xem['ma']}**")
     if xem["cap"] == 3:
         tang_3_ma(du, xem["nhom"], xem["ma"], bang[xem["nhom"]][0], tt_nhom[xem["nhom"]], phien_ban, xem.get("nganh"),
                   {g_: bang[g_][0] for g_ in NHOM})
@@ -1789,7 +1974,7 @@ def khu_cham_diem(du, tt_nhom, ws, nguong_hose, phien_ban):
         tab_danh_muc(du, {g: bang[g][0] for g in NHOM})
     elif xem["cap"] == 1:
         for g, ten in NHOM.items():
-            tang_1_nhom(g, ten, *bang[g][:1], nguong_nhom(g, nguong_hose), phien_ban, moi[g], thay_doi[g])
+            tang_1_nhom(g, ten, *bang[g][:1], nguong_nhom(g, nguong_hose), phien_ban)
     elif xem["cap"] == 2:
         tang_2_nganh(xem["nhom"], xem["nganh"], bang[xem["nhom"]][0], moi[xem["nhom"]])
     else:
@@ -1807,11 +1992,19 @@ def tab_danh_muc(du, bx_theo_nhom):
     cd = ss["cai_dat"]
     dm = du["danh_muc"].set_index("symbol")
     nhom_cua_ma = pd.Series(np.where(dm["la_vn30"], "VN30", "NGOAI_VN30"), index=dm.index)
+    if la_khach():
+        html_md('<div class="the" style="padding:14px 16px;margin:6px 0"><b>Danh mục của tôi dành cho tài khoản.</b> '
+                '<span class="phu">Đăng nhập hoặc đăng ký (miễn phí) để thêm mã đang nắm giữ hay muốn theo dõi, nhập số '
+                'lượng và lưu cho lần sau. Mỗi mã sẽ được soi bằng đúng bộ lọc của web: điểm, hạng trong nhóm, rủi ro dự '
+                'báo nửa phiên tới, thanh khoản.</span></div>')
+        if st.button("Đăng nhập / Đăng ký →", key="dm_sang_tk", type="primary"):
+            _sang_tai_khoan()
+            st.rerun()
+        return
     html_md('<div class="ghi-chu" style="margin:2px 0 8px">Nhập mã bạn đang nắm giữ (kèm số lượng) hoặc chỉ muốn theo dõi '
             '(số lượng 0). Mỗi mã được soi bằng đúng bộ lọc của web: điểm và hạng trong nhóm theo hồ sơ '
             f'<b>{html.escape(cd["ho_so"])}</b>, rủi ro dự báo nửa phiên tới, thanh khoản. '
-            + ("Đã đăng nhập: danh mục tự lưu vào tài khoản." if ss.get("nguoi_dung")
-               else "Chế độ Khách: danh mục chỉ giữ đến khi đóng trình duyệt.") + '</div>')
+            + "Danh mục tự lưu vào tài khoản." + '</div>')
     with st.form("dm_them", clear_on_submit=True, border=False):
         c = st.columns([2.2, 2, 1.4, 3], vertical_alignment="bottom")
         ma = c[0].selectbox("Mã cổ phiếu HOSE", sorted(dm.index), index=None, placeholder="Gõ hoặc chọn mã")
@@ -1982,35 +2175,12 @@ def nhan_ma(ma, moi):
     return f"{ma} · MỚI" if ma in moi else ma
 
 
-def dong_thay_doi(g, bx, thay_doi):
-    """Dòng 'Hôm nay so với phiên trước': mã mới vào / vừa rời nhóm 20% điểm cao nhất, bấm được để xem chi tiết."""
-    vao, roi, ngay_cu = thay_doi
-    if not ngay_cu:
-        return
-    if not vao and not roi:
-        html_md(f'<div class="ghi-chu">Nhóm 20% điểm cao nhất không đổi so với phiên {ngay_cu[8:10]}/{ngay_cu[5:7]}.</div>')
-        return
-    ds = [("MỚI", "tang", m) for m in vao] + [("RỜI", "giam", m) for m in roi]
-    c = st.columns([2.2] + [0.9] * len(ds) + [max(0.5, 10 - 0.9 * len(ds))], vertical_alignment="center")
-    c[0].markdown(f'<div class="ghi-chu">So với phiên {ngay_cu[8:10]}/{ngay_cu[5:7]}, nhóm 20% điểm cao nhất:</div>',
-                  unsafe_allow_html=True)
-    for i, (nhan, lop, ma) in enumerate(ds, 1):
-        with c[i]:
-            with st.container(key=f"lk_td_{g}_{ma}"):
-                if st.button(f"{ma} {nhan}", key=f"lk_tdb_{g}_{ma}",
-                             help=goi_y_ma(ma, ("Mới vào" if nhan == "MỚI" else "Vừa rời")
-                                           + " nhóm 20% điểm cao nhất. Bấm để xem chi tiết.")):
-                    di_den(cap=3, nhom=g, ma=ma, nganh=bx.loc[ma, "nganh"] if ma in bx.index else None)
-
-
-def tang_1_nhom(g, ten, bx, nguong, phien_ban, moi=frozenset(), thay_doi=None):
+def tang_1_nhom(g, ten, bx, nguong, phien_ban, moi=frozenset()):
     from src.finance.scoring import tong_hop_nganh
     so_loai = int(bx["diem"].isna().sum())
     bx, mo_ta_an = loc_theo_ho_so(bx)
     th = tong_hop_nganh(bx)
     st.markdown(f"#### {ten}")
-    if thay_doi:
-        dong_thay_doi(g, bx, thay_doi)
     co_gioi_han = gioi_han_hien_tai() != "tat_ca"
     if co_gioi_han:
         nut_hien_an(f"t1_{g}", mo_ta_an)
@@ -2047,7 +2217,7 @@ def tang_1_nhom(g, ten, bx, nguong, phien_ban, moi=frozenset(), thay_doi=None):
             st.session_state[f"cd_het_{g}"] = not het
             st.rerun(scope="fragment")
     gc = ["Ngành chỉ có 1 mã được chấm thì mã nổi bật chính là mã duy nhất (ghi 1/1). Bấm tên ngành để xem mọi mã, bấm "
-          "mã để xem vì sao được điểm này. Nhãn MỚI: mã vừa vào nhóm 20% điểm cao nhất so với cuối phiên trước. Ngành "
+          "mã để xem vì sao được điểm này. Ngành "
           "theo phân ngành ICB của SSI. Cột Rủi ro là mức dao động dự báo của mã "
           "nổi bật ở nửa phiên kế tiếp (rê chuột để xem ±%)."]
     if g == "NGOAI_VN30" and so_loai:
@@ -2120,7 +2290,8 @@ def tang_3_ma(du, g, ma, bx, tt, phien_ban, nganh=None, bx_cac_nhom=None):
     if pd.isna(r["diem"]):
         st.warning(f"{ma} chưa được xếp hạng: {r['ghi_chu']}.")
     the = [ui.kpi("Điểm tổng", f"{r['diem']:.0f} / 100" if pd.notna(r["diem"]) else "—",
-                  f"hạng {r['hang']:.0f}/{so_xep} trong nhóm {NHOM[g]}" if pd.notna(r["diem"]) else "",
+                  f"hạng {r['hang']:.0f}/{so_xep} trong nhóm {NHOM[g]} · trung bình có trọng số 4 tiêu chí"
+                  if pd.notna(r["diem"]) else "",
                   ui.lop_dau(r["diem"] - 50) if pd.notna(r["diem"]) else ""),
            ui.kpi("Hạng trong ngành", f"{r['hang_nganh']:.0f} / {r['so_ma_nganh']:.0f}" if pd.notna(r["hang_nganh"]) else "—",
                   html.escape(r["nganh"])),
@@ -2148,8 +2319,14 @@ def tang_3_ma(du, g, ma, bx, tt, phien_ban, nganh=None, bx_cac_nhom=None):
                     f'<div class="phu-de">{mo_ta_gia_tri(k, r[f"tho_{k}"])}</div>'
                     f'<div class="phu-de phu" style="margin-top:4px">{Y_NGHIA_TC[k]}</div></div>')
     html_md('<div class="kpi-hang" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr))">' + "".join(o_tc) + "</div>")
-    st.caption(f"Cách đọc: điểm 0–100 là thứ hạng trong nhóm {NHOM[g]} ({so_xep} mã được xếp hạng), 100 là tốt nhất nhóm. "
-               + giai_thich(r))
+    ts = trong_so_hien_tai()
+    co = [k for k in NHAN_TO if pd.notna(r[f"s_{k}"]) and ts.get(k, 0) > 0]
+    tong_ts = sum(ts[k] for k in co) or 1.0           # tiêu chí thiếu dữ liệu: chia lại trọng số trên phần còn lại
+    phep = " + ".join(f"{TEN_NGAN[k].lower()} {r[f's_{k}']:.0f} × {ts[k] / tong_ts * 100:.0f}%" for k in co)
+    st.caption(f"Cách đọc: mỗi điểm tiêu chí 0–100 là thứ hạng của mã trong nhóm {NHOM[g]} ({so_xep} mã được xếp hạng), "
+               f"100 là tốt nhất nhóm. Điểm tổng = {phep}"
+               + (f" = {r['diem']:.0f}" if pd.notna(r["diem"]) else "")
+               + ". " + giai_thich(r))
     a, b = st.columns([5, 6])
     with a:
         vals = [r[f"s_{k}"] for k in NHAN_TO]
@@ -2189,31 +2366,30 @@ def tang_3_ma(du, g, ma, bx, tt, phien_ban, nganh=None, bx_cac_nhom=None):
 
 
 def khu_dien_bien_diem(ma, tt, r):
-    """Điểm tổng (0–100, thứ hạng trong nhóm) của mã qua 60 phiên gần nhất, theo đúng trọng số của hồ sơ đang chọn.
-    Trả lời câu hỏi: mã này đang mạnh lên hay yếu đi theo bộ lọc?"""
+    """Điểm tổng (0–100, trung bình có trọng số 4 tiêu chí) và thứ hạng của mã qua 60 phiên gần nhất, theo đúng trọng
+    số của hồ sơ đang chọn. Trả lời câu hỏi: mã này đang mạnh lên hay yếu đi theo bộ lọc?"""
     diem = tt["kq"]["diem"]
     if ma not in diem.columns:
         return
     s = diem[ma].dropna().tail(config.CUA_SO_DONG_LUONG)
     if len(s) < 5:
         return
+    hang = diem.loc[s.index].rank(axis=1, ascending=False, method="min")[ma]
+    so = diem.loc[s.index].notna().sum(axis=1)
     fig = go.Figure(go.Scatter(x=s.index, y=s.values, mode="lines+markers", line=dict(color=S1, width=2),
                                marker=dict(size=4), name="Điểm chính thức",
-                               hovertemplate="%{x}: %{y:.0f} điểm<extra></extra>"))
+                               customdata=list(zip(hang.astype(int), so.astype(int))),
+                               hovertemplate="%{x}: %{y:.0f} điểm · hạng %{customdata[0]}/%{customdata[1]}<extra></extra>"))
     if pd.notna(r["diem"]) and abs(r["diem"] - s.iloc[-1]) > 1e-9:
         fig.add_trace(go.Scatter(x=["hiện tại"], y=[r["diem"]], mode="markers", marker=dict(size=9, color=mbd("tc")),
                                  name="Điểm tạm tính", hovertemplate="Tạm tính: %{y:.0f} điểm<extra></extra>"))
-    fig.add_hline(y=80, line_color=mbd("vach"), line_dash="dot")
-    fig.add_annotation(x=s.index[0], y=80, text="mốc nhóm 20% điểm cao", showarrow=False, yshift=8, xanchor="left",
-                       font=dict(size=11, color=mbd("phu")))
-    fig.update_layout(title=f"Diễn biến điểm tổng {len(s)} phiên gần nhất (0–100, thứ hạng trong nhóm)",
+    fig.update_layout(title=f"Diễn biến điểm tổng {len(s)} phiên gần nhất (0–100; rê chuột để xem thứ hạng trong nhóm)",
                       yaxis=dict(range=[0, 100]), hovermode="closest")
     ve(fig, 260)
     tb_dau, tb_cuoi = s.head(10).mean(), s.tail(10).mean()
     xu_huong = ("mạnh lên" if tb_cuoi - tb_dau >= 10 else "yếu đi" if tb_dau - tb_cuoi >= 10 else "đi ngang")
     st.caption(f"Bình quân 10 phiên gần nhất {tb_cuoi:.0f} điểm, 10 phiên đầu khung {tb_dau:.0f} điểm: {xu_huong} theo bộ "
-               "lọc (chênh từ 10 điểm trở lên mới coi là mạnh lên/yếu đi). Điểm tính lại theo trọng số hồ sơ đang chọn. "
-               "Đường 80 điểm chỉ để tham khảo: nhóm điểm cao là 20% số mã có điểm cao nhất, xấp xỉ từ 80 điểm.")
+               "lọc (chênh từ 10 điểm trở lên mới coi là mạnh lên/yếu đi). Điểm tính lại theo trọng số hồ sơ đang chọn.")
 
 
 def khu_so_sanh(du, g, ma, bx_cac_nhom):
@@ -2252,22 +2428,7 @@ def khu_so_sanh(du, g, ma, bx_cac_nhom):
         if khac_nhom else ", cùng nhóm nên so trực tiếp được."))
 
 
-# ======================= Dùng chung: nhóm điểm cao phiên trước, biên độ nửa phiên, bản đồ nhiệt =======================
-def top_phien_truoc(du, tt, g, nguong, rr, gh, dang_phien):
-    """Nhóm 20% điểm cao nhất CHÍNH THỨC của phiên trước mốc đang xem (đang trong phiên: phiên gần nhất có số liệu ngày;
-    ngoài giờ: phiên liền trước phiên gần nhất). Giới hạn rủi ro theo dự báo hiện hành."""
-    from src.finance.du_bao import qua_gioi_han_rui_ro
-    from src.finance.tin_hieu import top_cua_nhom
-    lich = du["lich"]
-    ngay = lich[-1] if dang_phien else (lich[-2] if len(lich) > 1 else None)
-    if not ngay:
-        return [], None
-    bx = bang_xep_hang(tt["nt"], tt["kq"], ngay, nguong)
-    if rr is not None:
-        bx["qua_ho_so"] = qua_gioi_han_rui_ro(rr["muc"].reindex(bx.index), gh)
-    return top_cua_nhom(bx), ngay
-
-
+# ======================= Dùng chung: biên độ nửa phiên, bản đồ nhiệt =======================
 def cao_thap_nua_phien(ngay, buoi):
     a, b = {"sang": ("09:00", "11:30"), "chieu": ("13:00", "15:00")}[buoi]
     if not DB_INTRADAY.exists():
@@ -2364,11 +2525,12 @@ def ve_ban_do_nhiet(anh, dm, tieu_de="Bản đồ nhiệt theo ngành"):
         marker=dict(colors=[goc_doi] + list(ng["doi"]) + list(d["doi"]), cmin=-0.05, cmax=0.05,
                     colorscale=[[0, ui.GIAM], [0.5, mbd("trung_tinh")], [1, ui.TANG]], line=dict(width=1, color=mbd("nen"))),
         texttemplate="<b>%{label}</b><br>%{customdata[0]:+.2f}%",
-        hovertemplate="<b>%{label}</b> · %{customdata[1]}<br>%{customdata[0]:+.2f}%<br>Giá trị khớp %{value:,.1f} tỷ"
+        hovertemplate="<b>%{label}</b> %{customdata[0]:+.2f}% · GT khớp %{value:,.1f} tỷ<br>%{customdata[1]}"
                       "<extra></extra>",
-        pathbar=dict(visible=False), tiling=dict(pad=1)))
-    fig.update_layout(title=tieu_de, hovermode="closest")
-    ve(fig, 500)
+        hoverlabel=dict(align="left"),
+        pathbar=dict(visible=False), tiling=dict(pad=1)))       # không phóng to khi bấm (xem _JS_NUT_QUAY_LAI)
+    fig.update_layout(title=tieu_de, hovermode="closest", margin=dict(l=8, r=8, t=40, b=40))
+    ve(fig, 520, {"displayModeBar": False, "displaylogo": False})
 
 
 # ======================= Trang: Dự báo & rủi ro =======================
@@ -2499,22 +2661,9 @@ def goc_chi_so(du, mt):
 
 def trang_du_bao(du, tt_nhom, bc, h4, phien_ban):
     st.markdown("## Dự báo & rủi ro")
-    st.caption("Dự báo **mức dao động** của nửa phiên tới cho từng mã và VNINDEX: trong phiên sáng dự báo phiên chiều, "
-               "trong phiên chiều dự báo phiên sáng hôm sau. **Không dự báo giá tăng hay giảm**: kiểm định trên dữ liệu "
-               "thật cho thấy hướng giá không dự báo được đáng tin cậy (trang Phương pháp & kiểm chứng).")
     khoa_np = khoa_mo_hinh()
     canh_nua_phien_moi(khoa_np)
     mh = mo_hinh_bien_do(phien_ban, khoa_np)
-    if mh.get("du"):
-        phan = []
-        for g, ten in [("VN30", "VN30"), ("NGOAI_VN30", "HOSE ngoài VN30"), ("VNINDEX", "VNINDEX")]:
-            dg = mh[g]["danh_gia"]
-            if dg.get("du"):
-                kl = ket_luan_du_bao_bien_do(dg, g == "VNINDEX")
-                phan.append(f"<b>{ten}</b>: trúng {dg['trung'] * 100:.1f}% "
-                            f"<span class='{'tang' if kl == 'Đạt' else 'giam'}'>({kl.lower()})</span>")
-        html_md('<div class="the" style="padding:8px 14px"><span class="phu">Độ tin cậy (tỷ lệ giá thực tế nằm trong '
-                'khoảng dự báo, trên dữ liệu mô hình chưa thấy; thiết kế 80%):</span> ' + " · ".join(phan) + '</div>')
     ss = st.session_state
     if "_db_ma_moi" in ss:                              # mở từ chi tiết mã / bấm mã trong bảng
         ss["db_ma_xem"] = ss.pop("_db_ma_moi")
@@ -2522,30 +2671,52 @@ def trang_du_bao(du, tt_nhom, bc, h4, phien_ban):
     if ma_xem not in set(du["danh_muc"]["symbol"]):
         ma_xem = ss["db_ma_xem"] = None
     if ma_xem and mh.get("du"):
+        # Chế độ xem MỘT mã: chỉ hiện phần của mã đó (ẩn bộ lọc và các bảng chung), đưa trang về đầu
+        if ss.get("_db_da_cuon") != ma_xem:
+            ss["_db_da_cuon"] = ma_xem
+            cuon_len_dau_trang()
+        c = st.columns([1.6, 1.4, 1.5, 4], vertical_alignment="center")
+        if c[0].button("← Quay lại bảng dự báo", key="db_dong"):
+            ss["db_ma_xem"] = ss["_db_da_cuon"] = None
+            st.rerun()
+        if c[1].button("Xem chấm điểm →", key="db_sang_cd_tren"):
+            mo_chi_tiet_cham_diem(du, ma_xem, "Dự báo & rủi ro")
+        if c[2].button("Xem giá, sổ lệnh →", key="db_sang_bg"):
+            chuyen_den_co_phieu(ma_xem)
         with st.container(border=True):
-            c = st.columns([1.3, 1.3, 1, 5], vertical_alignment="center")
-            if c[0].button("Xem chấm điểm →", key="db_sang_cd_tren"):
-                mo_chi_tiet_cham_diem(du, ma_xem, "Dự báo & rủi ro")
-            if c[1].button("Xem giá, sổ lệnh →", key="db_sang_bg"):
-                chuyen_den_co_phieu(ma_xem)
-            if c[2].button("Đóng", key="db_dong"):
-                ss["db_ma_xem"] = None
-                st.rerun()
             khu_du_bao_mot_ma(du, tt_nhom, phien_ban, mh, ma_xem)
+        return
     else:
+        ss["_db_da_cuon"] = None
+    # Chế độ xem MỘT ngành (bấm tên ngành ở bảng VN30 / HOSE ngoài VN30): chỉ hiện bảng của ngành đó
+    nganh_xem = next(((g, n) for g, n in ss.get("db_nganh", {}).items() if g in NHOM and n), None)
+    if nganh_xem and mh.get("du"):
+        if ss.get("_db_da_cuon_nganh") != nganh_xem:
+            ss["_db_da_cuon_nganh"] = nganh_xem
+            cuon_len_dau_trang()
+        if st.button("← Quay lại bảng dự báo", key="db_ve_tu_nganh"):
+            ss["db_nganh"] = {k: v for k, v in ss.get("db_nganh", {}).items() if k not in NHOM}
+            ss["_db_da_cuon_nganh"] = None
+            st.rerun()
+        khu_du_bao(du, tt_nhom, mh, list(du["danh_muc"]["symbol"]), [], chi_nhom=nganh_xem[0])
+        return
+    ss["_db_da_cuon_nganh"] = None
+    st.caption("Dự báo **mức dao động** của nửa phiên tới cho từng mã và VNINDEX: trong phiên sáng dự báo phiên chiều, "
+               "trong phiên chiều dự báo phiên sáng hôm sau. **Không dự báo giá tăng hay giảm**: kiểm định trên dữ liệu "
+               "thật cho thấy hướng giá không dự báo được đáng tin cậy (trang Phương pháp & kiểm chứng).")
+    if mh.get("du"):
         html_md('<div class="ghi-chu" style="margin:2px 0 6px">Bấm một mã trong các bảng bên dưới, hoặc gõ mã vào ô '
                 '<b>Tìm mã</b> ở góc phải trên, để xem dự báo riêng của mã.</div>')
     d = bo_loc_pham_vi(du["danh_muc"], "rr", co_nhom=False)
     muc_loc = st.multiselect("Mức rủi ro", ["Cao", "Trung bình", "Thấp"], default=[], placeholder="Mọi mức", key="db_muc")
     khu_du_bao(du, tt_nhom, mh, list(d["symbol"]), muc_loc)
     khu_nua_phien_dang_xem(du, phien_ban, list(d["symbol"]))
-    if mh.get("du"):
-        khu_doi_chieu(mh)
     khu_rui_ro_5_phien(du, tt_nhom, bc, h4, d)
 
 
 @st.fragment(run_every=CHU_KY_LAM_MOI)
-def khu_du_bao(du, tt_nhom, mh, cac_ma_loc, muc_loc):
+def khu_du_bao(du, tt_nhom, mh, cac_ma_loc, muc_loc, chi_nhom=None):
+    """chi_nhom: đang xem MỘT ngành của nhóm này -> chỉ vẽ bảng của nhóm đó (không VNINDEX, không thẻ chọn nhóm)."""
     from src.finance import du_bao as db
     mt = db.muc_tieu(gio_vn(), moc_phien.ngay_lam_viec_sau)
     ngay = mt["ngay"]
@@ -2571,6 +2742,11 @@ def khu_du_bao(du, tt_nhom, mh, cac_ma_loc, muc_loc):
     if not tran_san.empty:                              # giá trần/sàn chính thức (masterdata) nếu có
         tran = tran_san["ceil"].combine_first(tran)
         san = tran_san["floor"].combine_first(san)
+    dm = du["danh_muc"].set_index("symbol")
+    nguong = nguong_hien_tai()
+    if chi_nhom:
+        ve_bang_du_bao_nhom(du, tt_nhom, mh, dm, chi_nhom, buoi, goc, tran, san, cac_ma_loc, muc_loc, nhan_goc, nguong)
+        return
     # ---- VNINDEX ----
     g_cs = goc_chi_so(du, mt)
     f_cs = db.du_bao_nua_phien(mh["ke_tiep"], mh["VNINDEX"]["k"], buoi, pd.Series({"VNINDEX": g_cs}), loai="chi_so")
@@ -2586,31 +2762,35 @@ def khu_du_bao(du, tt_nhom, mh, cac_ma_loc, muc_loc):
     if the and ket_luan_du_bao_bien_do(dg_cs, True) == "Không đạt":
         html_md(f'<div class="ghi-chu" style="margin:-4px 0 8px"><span class="tc">Lưu ý:</span> dự báo VNINDEX chưa đạt '
                 f'kiểm định: thực tế nằm trong khoảng {dg_cs["trung"] * 100:.1f}% số lần (thiết kế 80%), nên coi khoảng '
-                'này là mức dao động tối thiểu. Cổ phiếu VN30 và HOSE ngoài VN30 xem độ tin cậy ở bảng đối chiếu.</div>')
+                'này là mức dao động tối thiểu (chi tiết ở trang Phương pháp &amp; kiểm chứng).</div>')
     # ---- hai nhóm ----
-    dm = du["danh_muc"].set_index("symbol")
-    nguong = nguong_hien_tai()
     if st.session_state["loc"].get("theo_doi"):        # Chỉ Danh mục của tôi: một bảng chung, không lọc thanh khoản
         bang_du_bao_danh_muc(du, dm, mh, buoi, goc, tran, san, cac_ma_loc, muc_loc, nhan_goc)
         return
     for (g, ten), tab in zip(NHOM.items(), st.tabs([f"{v}" for v in NHOM.values()])):
         with tab:
-            ds = dm.index[dm["la_vn30"]] if g == "VN30" else dm.index[~dm["la_vn30"]]
-            if g == "NGOAI_VN30":
-                a = tt_nhom[g]["nt"]["_adtv"].iloc[-1]
-                ds = [m for m in ds if a.get(m, 0) >= nguong]
-            ds = [m for m in ds if m in set(cac_ma_loc)]
-            f = db.du_bao_nua_phien(mh["ke_tiep"], mh[g]["k"], buoi, goc.reindex(ds), tran, san)
-            f = f[f["b_hat"].notna()]
-            if muc_loc:
-                f = f[f["muc"].isin(muc_loc)]
-            f = f.sort_values("b_hat", ascending=False)
-            bang_du_bao_bam(du, f, dm, g)
-            st.caption(f"Bấm mã để xem dự báo riêng của mã, bấm ngành để xem dự báo cả ngành · {len(f)} mã · giá gốc: {nhan_goc} · đơn vị giá: nghìn đồng · khoảng giá đã chặn trong trần/sàn "
-                       f"±7% · mức rủi ro theo ngưỡng cố định: thấp dưới ±1%, trung bình ±1–2,5%, cao trên ±2,5%"
-                       + ("" if g == "VN30" else f" · chỉ mã có thanh khoản bình quân 20 phiên ≥ {nguong / 1e9:,.0f} tỷ"))
+            ve_bang_du_bao_nhom(du, tt_nhom, mh, dm, g, buoi, goc, tran, san, cac_ma_loc, muc_loc, nhan_goc, nguong)
     st.caption("Khoảng giá được thiết kế để giá thực tế của nửa phiên nằm trong khoảng khoảng 80% số lần; tỷ lệ trúng thật "
-               "trên dữ liệu mô hình chưa thấy ở bảng đối chiếu bên dưới.")
+               "trên dữ liệu mô hình chưa thấy ở trang Phương pháp & kiểm chứng.")
+
+
+def ve_bang_du_bao_nhom(du, tt_nhom, mh, dm, g, buoi, goc, tran, san, cac_ma_loc, muc_loc, nhan_goc, nguong):
+    from src.finance import du_bao as db
+    ds = dm.index[dm["la_vn30"]] if g == "VN30" else dm.index[~dm["la_vn30"]]
+    if g == "NGOAI_VN30":
+        a = tt_nhom[g]["nt"]["_adtv"].iloc[-1]
+        ds = [m for m in ds if a.get(m, 0) >= nguong]
+    ds = [m for m in ds if m in set(cac_ma_loc)]
+    f = db.du_bao_nua_phien(mh["ke_tiep"], mh[g]["k"], buoi, goc.reindex(ds), tran, san)
+    f = f[f["b_hat"].notna()]
+    if muc_loc:
+        f = f[f["muc"].isin(muc_loc)]
+    f = f.sort_values("b_hat", ascending=False)
+    bang_du_bao_bam(du, f, dm, g)
+    st.caption(f"Bấm mã để xem dự báo riêng của mã, bấm ngành để xem dự báo cả ngành · {len(f)} mã · giá gốc: {nhan_goc} · "
+               "đơn vị giá: nghìn đồng · khoảng giá đã chặn trong trần/sàn ±7% · mức rủi ro theo ngưỡng cố định: thấp "
+               "dưới ±1%, trung bình ±1–2,5%, cao trên ±2,5%"
+               + ("" if g == "VN30" else f" · chỉ mã có thanh khoản bình quân 20 phiên ≥ {nguong / 1e9:,.0f} tỷ"))
 
 
 def bang_du_bao_danh_muc(du, dm, mh, buoi, goc, tran, san, cac_ma, muc_loc, nhan_goc):
@@ -2702,13 +2882,13 @@ def bang_du_bao_bam(du, f, dm, khoa, co_nhom=False):
         nganh_ma = nganh_ma[f.index]
         c = st.columns([1.6, 8], vertical_alignment="center")
         with c[0]:
-            with st.container(key=f"lk_db_ve_{khoa}"):
-                if st.button("← Tất cả ngành", key=f"lk_db_tat_ca_{khoa}"):
-                    ss["db_nganh"].pop(khoa, None)
-                    st.rerun(scope="fragment")
+            if khoa not in NHOM and st.button("← Tất cả ngành", key=f"db_tat_ca_{khoa}"):
+                ss["db_nganh"].pop(khoa, None)
+                st.rerun(scope="fragment")
         co = f[f["b_hat"].notna()]
         dem = co["muc"].value_counts()
-        c[1].markdown(f"**Ngành {html.escape(nganh)}** · {len(f)} mã")
+        c[1 if khoa not in NHOM else 0].markdown(f"**Ngành {html.escape(nganh)}** · {NHOM.get(khoa, 'Danh mục của tôi')} · "
+                                                 f"{len(f)} mã")
         if not co.empty:
             html_md(ui.hang_kpi([
                 ui.kpi("Biên độ dự kiến trung vị của ngành", f"±{co['b_hat'].median() * 100:.2f}%",
@@ -2735,9 +2915,10 @@ def bang_du_bao_bam(du, f, dm, khoa, co_nhom=False):
             with c[1]:
                 if nganh:
                     st.markdown(f'<span class="phu">{html.escape(nganh_ma[ma])}</span>', unsafe_allow_html=True)
-                else:
-                    st.button(nganh_ma[ma], key=f"lk_dbn_{khoa}_{ma}", on_click=_mo_du_bao_nganh,
-                              args=(khoa, nganh_ma[ma]), help="Bấm để xem dự báo của cả ngành")
+                elif st.button(nganh_ma[ma], key=f"lk_dbn_{khoa}_{ma}", help="Bấm để xem dự báo của cả ngành"):
+                    _mo_du_bao_nganh(khoa, nganh_ma[ma])
+                    # nhóm VN30/HOSE: cả trang chuyển sang chế độ xem một ngành; Danh mục: lọc ngay trong bảng
+                    st.rerun() if khoa in NHOM else st.rerun(scope="fragment")
             co_db = pd.notna(r["b_hat"])
             o = ([(r["nhom"], "left")] if co_nhom else []) + [
                 (f'{r["goc"] / 1000:,.2f}' if pd.notna(r["goc"]) else "—", "right"),
@@ -2843,26 +3024,9 @@ def khu_du_bao_mot_ma(du, tt_nhom, phien_ban, mh, ma):
                    f"· biến động 20 phiên qua {x['vol20_nam'] * 100:.1f}%/năm.")
 
 
-def khu_doi_chieu(mh):
-    st.markdown("#### Đối chiếu: dự báo đã chốt so với thực tế")
-    bang(bang_doi_chieu_bien_do(mh))
-    st.caption(f"Hệ số của mô hình chỉnh trên dữ liệu đến {mh['ranh_gioi']}; đánh giá trên các nửa phiên sau đó (mô hình chưa "
-               f"thấy) đến {mh['den']}. Kupiec (1995): tỷ lệ trật có đúng 20% không; Christoffersen (1998): các lần trật có dồn "
-               "liên tiếp không; 'đạt' là không bác bỏ ở mức 5%. IC: mã được dự báo dao động mạnh hơn có thật sự dao động mạnh "
-               "hơn không (−1 đến +1). Chi tiết ở trang Phương pháp & kiểm chứng, tab Kết quả kiểm chứng, câu 2.")
-    nk = nhat_ky_nua_phien(mh)
-    if not nk.empty:
-        st.markdown("**10 nửa phiên gần nhất: tỷ lệ mã có giá nằm trong khoảng dự báo đã chốt**")
-        bang(nk)
-
-
 def khu_rui_ro_5_phien(du, tt_nhom, bc, h4, d):
-    with st.expander("Rủi ro 5 phiên tới (độ biến động EWMA theo ngày) và độ tin cậy"):
-        h2 = bc["h2"]
-        the = [ui.kpi("VN30 · IC giai đoạn kiểm tra độc lập", f"{h2['ic_ngoai_mau']:+.3f}", f"t = {h2['t_ngoai_mau']:.1f}")]
-        if h4.get("du_du_lieu"):
-            the += [ui.kpi("HOSE ngoài VN30 · IC 1/3 cuối", f"{h4['b_sau']['ic_tb']:+.3f}", f"t = {h4['b_sau']['t_stat']:.1f}")]
-        html_md(ui.hang_kpi(the))
+    with st.expander("Rủi ro 5 phiên tới (độ biến động EWMA theo ngày)"):
+        st.caption("Độ tin cậy của dự báo này ở trang Phương pháp & kiểm chứng, tab Kết quả kiểm chứng, câu 2.")
         dm = du["danh_muc"].set_index("symbol")
         for (g, ten), tab in zip(NHOM.items(), st.tabs(list(NHOM.values()))):
             with tab:
@@ -3095,6 +3259,10 @@ def trang_kiem_chung(du, bc, h4, phien_ban, khoa_np):
                 "sau. Đạt khi tỷ lệ trúng cách 80% không quá 5 điểm % và đa số mã qua kiểm định Kupiec.")
     if mh.get("du"):
         bang(bang_doi_chieu_bien_do(mh))
+        nk = nhat_ky_nua_phien(mh)
+        if not nk.empty:
+            st.markdown("**10 nửa phiên gần nhất: tỷ lệ mã có giá nằm trong khoảng dự báo đã chốt**")
+            bang(nk)
         d = mh["VN30"]["danh_gia"]
         if d.get("du"):
             ct = pd.concat([mh[x]["danh_gia"]["chi_tiet"] for x in ("VN30", "NGOAI_VN30") if mh[x]["danh_gia"].get("du")])
@@ -3227,7 +3395,7 @@ def noi_dung_phuong_phap():
 | Cung cầu | (KL đặt mua − KL đặt bán) / tổng, bình quân 5 phiên | Chordia, Roll & Subrahmanyam (2002) cho thấy chênh lệch lệnh mua bán ảnh hưởng tới lợi suất; bài báo đo lệnh đã khớp, web đo lệnh đặt nên chỉ là tham chiếu gần |
 | Khối ngoại | Mua ròng bình quân 10 phiên / thanh khoản | Vo (2017): khối ngoại trên HOSE giao dịch theo xu hướng và có khả năng chọn thời điểm |
 
-Mỗi tiêu chí xếp hạng **trong từng nhóm** (VN30 riêng, HOSE ngoài VN30 riêng) rồi đổi ra thang 0–100 (100 = tốt nhất nhóm); dùng thứ hạng nên một giá trị cực đoan không chi phối điểm và thang đo khác nhau giữa hai nhóm không gây lệch. Điểm tổng là trung bình có trọng số của 4 điểm, đổi lại ra thứ hạng 0–100 trong nhóm. Chỉ dùng dữ liệu đến phiên t (kiểm thử tự động "không nhìn trước tương lai"). Trọng số mặc định chia đều theo DeMiguel, Garlappi & Uppal (2009): trong 14 mô hình tối ưu được kiểm tra ngoài mẫu, không mô hình nào thắng đều đặn cách chia đều 1/N vì sai số ước lượng; web không tự tối ưu trọng số theo dữ liệu quá khứ. Trong phiên, điểm tạm tính từ giá và khối ngoại trực tiếp, chốt sau 15:00.
+Mỗi tiêu chí xếp hạng **trong từng nhóm** (VN30 riêng, HOSE ngoài VN30 riêng) rồi đổi ra thang 0–100 (100 = tốt nhất nhóm); dùng thứ hạng nên một giá trị cực đoan không chi phối điểm và thang đo khác nhau giữa hai nhóm không gây lệch. Điểm tổng là trung bình có trọng số của 4 điểm tiêu chí (vẫn thang 0–100), thứ hạng trong nhóm xếp theo điểm tổng. Chỉ dùng dữ liệu đến phiên t (kiểm thử tự động "không nhìn trước tương lai"). Trọng số mặc định chia đều theo DeMiguel, Garlappi & Uppal (2009): trong 14 mô hình tối ưu được kiểm tra ngoài mẫu, không mô hình nào thắng đều đặn cách chia đều 1/N vì sai số ước lượng; web không tự tối ưu trọng số theo dữ liệu quá khứ. Trong phiên, điểm tạm tính từ giá và khối ngoại trực tiếp, chốt sau 15:00.
 
 **Ngưỡng:** nhóm HOSE ngoài VN30 cần thanh khoản bình quân 20 phiên tối thiểu 10 tỷ đồng/phiên để được xếp hạng (người dùng chỉnh được; nhóm VN30 không lọc); cửa sổ phải có ≥ 75% số phiên mới tính tiêu chí; biên độ giá HOSE ±7%.
 
@@ -3374,8 +3542,8 @@ def trang_chao_mung():
         conn_u = auth.ket_noi_users()
         t_khach, t_dn, t_dk = st.tabs(["Chế độ Khách", "Đăng nhập", "Đăng ký"])
         with t_khach:
-            st.markdown("Xem **đầy đủ mọi chức năng**: bảng giá, chấm điểm, dự báo, kiểm chứng. Cài đặt cá nhân của "
-                        "Khách chỉ giữ đến khi đóng trình duyệt.")
+            st.markdown("Xem **đầy đủ** bảng giá, chấm điểm, dự báo, kiểm chứng. Hồ sơ khẩu vị chọn khi là Khách chỉ giữ "
+                        "đến khi đóng trình duyệt; **Danh mục của tôi** cần đăng nhập.")
             if st.button("Vào xem với chế độ Khách", type="primary", use_container_width=True, key="vao_khach"):
                 ss["da_vao"] = True
                 st.rerun()
@@ -3433,17 +3601,21 @@ def trang_tai_khoan(du):
                 st.rerun()
     with c[1]:
         with st.container(border=True):
-            ds = ", ".join(ma_danh_muc()[:8]) + (" …" if len(cd["danh_muc"]) > 8 else "")
-            html_md(f'<div class="phu">Danh mục của tôi</div><div style="font-size:20px;font-weight:600">'
-                    f'{len(cd["danh_muc"])} mã</div><div class="ghi-chu">{so_giu} đang giữ · '
-                    f'{len(cd["danh_muc"]) - so_giu} chỉ theo dõi{(" · " + html.escape(ds)) if ds else ""}</div>')
-            if st.button("Mở Danh mục của tôi →", key="tk_sang_dm"):
-                ss["cd_xem"], ss["_cd_tab_moi"] = {"cap": 1}, "Danh mục của tôi"
-                ss["_chuyen_trang"] = "Chấm điểm & lọc"
-                st.rerun()
+            if la_khach():
+                html_md('<div class="phu">Danh mục của tôi</div><div style="font-size:20px;font-weight:600">Cần đăng nhập'
+                        '</div><div class="ghi-chu">Đăng nhập hoặc đăng ký ở bên dưới để thêm mã và lưu danh mục.</div>')
+            else:
+                ds = ", ".join(ma_danh_muc()[:8]) + (" …" if len(cd["danh_muc"]) > 8 else "")
+                html_md(f'<div class="phu">Danh mục của tôi</div><div style="font-size:20px;font-weight:600">'
+                        f'{len(cd["danh_muc"])} mã</div><div class="ghi-chu">{so_giu} đang giữ · '
+                        f'{len(cd["danh_muc"]) - so_giu} chỉ theo dõi{(" · " + html.escape(ds)) if ds else ""}</div>')
+                if st.button("Mở Danh mục của tôi →", key="tk_sang_dm"):
+                    ss["cd_xem"], ss["_cd_tab_moi"] = {"cap": 1}, "Danh mục của tôi"
+                    ss["_chuyen_trang"] = "Chấm điểm & lọc"
+                    st.rerun()
     if not ss["nguoi_dung"]:
-        st.caption("Chế độ Khách: hai mục trên chỉ giữ đến khi đóng trình duyệt. Đăng nhập hoặc đăng ký để lưu lại; "
-                   "hồ sơ và danh mục đang dùng sẽ được giữ sang tài khoản mới đăng ký.")
+        st.caption("Chế độ Khách: hồ sơ chỉ giữ đến khi đóng trình duyệt, Danh mục của tôi cần đăng nhập. Đăng nhập hoặc "
+                   "đăng ký để lưu; hồ sơ đang dùng sẽ được giữ sang tài khoản mới đăng ký.")
     # ---- bảo mật ----
     if ss["nguoi_dung"]:
         st.markdown("#### Bảo mật")
@@ -3555,6 +3727,7 @@ def main():
         "Tài khoản": lambda: trang_tai_khoan(du),
     }
     st.query_params["trang"] = trang
+    gan_nut_quay_lai()
     _t0 = time.time()
     with cho_ket_qua(mtime, trang):
         trang_ds[trang]()
