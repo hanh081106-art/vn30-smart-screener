@@ -1211,7 +1211,9 @@ def khu_trang_thai_thi_truong(du, tt_hose, ngay):
                                          "nghĩa trên giá đóng cửa.")
     html_md(f'<div class="the"><div class="tieu-de">Trạng thái thị trường · phiên {nd["ngay"]}</div>'
             f'<span class="nhan-trang-thai {lop}">{nd["ket_luan"]}</span> '
-            f'<span class="phu">&nbsp;điểm {nd["diem"]:+d} / 4</span>'
+            f'<span class="phu">&nbsp;điểm {nd["diem"]:+d} (thang −{len(nd["tin_hieu"])} đến +{len(nd["tin_hieu"])}: '
+            f'{sum(t[1] > 0 for t in nd["tin_hieu"])} tích cực, {sum(t[1] < 0 for t in nd["tin_hieu"])} tiêu cực, '
+            f'{sum(t[1] == 0 for t in nd["tin_hieu"])} trung tính)</span>'
             f'{ui.bang_tin_hieu_html(nd["tin_hieu"])}'
             f'<div style="margin-top:8px;font-size:13.5px"><span class="phu">Thanh khoản HOSE:</span> '
             f'{html.escape(nd["thanh_khoan"])}<br><span class="phu">Rủi ro chung thị trường:</span> biến động dự báo '
