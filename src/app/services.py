@@ -22,6 +22,7 @@ from src.data.intraday import BoGhi, dang_ky_toan_san, ket_noi_intraday
 from src.ssi_api.client import SSIAPIError, SSIClient
 
 log = logging.getLogger("services")
+config.ghi_log_ung_dung()   # nhật ký web: logs/web.log
 GIO_MO_STREAM, GIO_DONG_STREAM = dtime(8, 55), dtime(15, 0)
 
 

@@ -46,6 +46,26 @@ def cai_dat_log(ten_file: str = "thu_thap.log") -> None:
         force=True,
     )
 
+
+LOGGER_UNG_DUNG = ("services", "ssi_api", "collector", "intraday", "chi_so", "nen_phut_rest", "phien_thieu", "bo_nho")
+
+
+def ghi_log_ung_dung(ten_file: str = "web.log") -> None:
+    """Khi chạy web: ghi nhật ký của các lớp kết nối/thu thập ra logs/<ten_file> (kèm thời điểm, mức, nguồn) để xác
+    định nguyên nhân khi mất kết nối hoặc API trả lỗi. Chỉ thêm FileHandler vào logger của ứng dụng, không đụng
+    logger gốc của Streamlit; gọi nhiều lần cũng chỉ gắn một lần."""
+    THU_MUC_LOG.mkdir(parents=True, exist_ok=True)
+    duong_dan = str((THU_MUC_LOG / ten_file).resolve())
+    dinh_dang = logging.Formatter("%(asctime)s | %(levelname)-7s | %(name)s | %(message)s", "%Y-%m-%d %H:%M:%S")
+    for ten in LOGGER_UNG_DUNG:
+        lg = logging.getLogger(ten)
+        lg.setLevel(logging.INFO)
+        if not any(isinstance(h, logging.FileHandler) and getattr(h, "baseFilename", "") == duong_dan for h in lg.handlers):
+            h = logging.FileHandler(duong_dan, encoding="utf-8")
+            h.setFormatter(dinh_dang)
+            lg.addHandler(h)
+
+
 # --- Tham số phương pháp tài chính (giải thích trong báo cáo mục 5) ---
 CUA_SO_DONG_LUONG = 60      # ~3 tháng giao dịch: động lượng (khung 3-12 tháng, Jegadeesh & Titman 1993)
 CUA_SO_BIEN_DONG = 20       # độ biến động 20 phiên (trang Dự báo & rủi ro)

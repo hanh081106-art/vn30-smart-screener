@@ -269,6 +269,20 @@ HOSE (giá tham chiếu ±7%), và web gắn dấu "≈" cho các giá này.
 - Tình trạng phiên thiếu và dữ liệu bất thường hiện công khai ở trang *Phương pháp & kiểm chứng*, tab *Nguồn và tình
   trạng dữ liệu*.
 
+### 7.3. Nhật ký và chẩn đoán lỗi
+
+Khi mất kết nối hoặc SSI trả lỗi, nguyên nhân được ghi ở các nơi sau:
+
+| Nơi ghi | Nội dung |
+|---|---|
+| Thanh trạng thái trên web | Trạng thái kết nối (Trực tiếp, Mất kết nối – đang thử lại…) kèm nội dung lỗi rút gọn |
+| `logs/web.log` | Nhật ký của các lớp kết nối, thu thập khi chạy web: thời điểm, mức (INFO/WARNING/ERROR), mô-đun, nội dung lỗi (mã HTTP 429/403, hết hạn token, lỗi WebSocket…) |
+| `logs/thu_thap.log`, `logs/trong_phien.log`, `logs/nen_phut_lich_su.log` | Nhật ký của các script dòng lệnh tương ứng |
+| Bảng `collection_log` (screener.db) | Mỗi lần tải dữ liệu: thời điểm, tác vụ, số dòng, trạng thái, ghi chú lỗi |
+| Bảng `stream_events` (intraday.db) | Mỗi sự kiện WebSocket: kết nối, mất kết nối, kết nối lại, đăng ký luồng |
+
+Thư mục `logs/` không được đưa lên GitHub.
+
 ---
 
 ## 8. Cài đặt và chạy
