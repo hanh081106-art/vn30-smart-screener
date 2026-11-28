@@ -95,7 +95,7 @@ def main():
     print("\n=========== DỰ BÁO BIÊN ĐỘ NỬA PHIÊN (thiết kế: trúng khoảng 80%) ===========")
     from src.data.intraday import DB_INTRADAY, ket_noi_intraday
     from src.finance import du_bao as db
-    from src.analytics.pipeline import danh_muc_ma, tinh_co_ban
+    from src.analytics.pipeline import tinh_co_ban
     if not DB_INTRADAY.exists():
         print(" Chưa có dữ liệu trong phiên (chạy python tai_nen_phut_lich_su.py).")
     else:

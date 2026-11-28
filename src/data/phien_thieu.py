@@ -13,7 +13,7 @@ Kết quả lưu ở bảng phien_thieu; mỗi phiên chỉ kiểm tra một l�
 """
 import logging
 import re
-from datetime import date, timedelta
+from datetime import date
 
 import pandas as pd
 

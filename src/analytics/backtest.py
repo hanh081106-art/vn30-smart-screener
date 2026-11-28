@@ -22,8 +22,8 @@ from src.finance.factors import NHAN_TO
 
 def spearman(a: pd.Series, b: pd.Series) -> float:
     d = pd.concat([a, b], axis=1).dropna()
-    if len(d) < 5:
-        return np.nan
+    if len(d) < 5 or d.iloc[:, 0].nunique() < 2 or d.iloc[:, 1].nunique() < 2:
+        return np.nan                    # một vế không đổi (vd mọi mã cùng lợi suất): tương quan không xác định
     return d.iloc[:, 0].rank().corr(d.iloc[:, 1].rank())
 
 

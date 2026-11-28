@@ -1,4 +1,4 @@
-"""Đăng ký / đăng nhập (mức nguyên mẫu, chạy trên máy cá nhân) và lưu cài đặt người dùng.
+"""Đăng ký / đăng nhập (mức nguyên mẫu) và lưu cài đặt người dùng (hồ sơ đầu tư, Danh mục của tôi).
 
 - Mật khẩu băm bằng PBKDF2-HMAC-SHA256, 200.000 vòng, salt ngẫu nhiên 16 byte cho mỗi tài khoản.
 - So sánh bằng hmac.compare_digest (chống tấn công đo thời gian).
@@ -9,7 +9,8 @@
   xong là hết hiệu lực và được cấp mã mới. Không cần email.
 - Chống dò mật khẩu / mã khôi phục: nhập sai liên tiếp từ lần thứ 3 thì phải chờ, thời gian chờ tăng dần (lần 3: 30 giây,
   lần 4: 50 giây, mỗi lần sau +20 giây). Nhập đúng thì xóa bộ đếm. Đếm riêng cho đăng nhập và cho mã khôi phục.
-Giới hạn (nêu trong báo cáo): dữ liệu người dùng là file SQLite cục bộ - chưa đạt chuẩn hệ thống thật.
+Giới hạn (nêu trong báo cáo): dữ liệu người dùng là file SQLite cục bộ (data/users.db). Trên Streamlit Community
+Cloud ổ đĩa không bền: tài khoản mất khi máy chủ khởi động lại - chưa đạt chuẩn hệ thống thật.
 """
 import hashlib
 import hmac

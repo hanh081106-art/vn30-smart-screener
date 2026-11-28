@@ -27,14 +27,6 @@ def so_sanh_top(cu, moi) -> tuple:
     return [m for m in moi if m not in set(cu)], [m for m in cu if m not in set(moi)]
 
 
-def tieu_chi_manh_nhat(r: pd.Series) -> str:
-    diem = {k: r.get(f"s_{k}") for k in TEN_TC if pd.notna(r.get(f"s_{k}"))}
-    if not diem:
-        return ""
-    k = max(diem, key=diem.get)
-    return f"{TEN_TC[k]} {diem[k]:.0f}"
-
-
 def bien_do_thuc_te(cao_thap: pd.DataFrame, goc: pd.Series) -> pd.DataFrame:
     """lên = cao/gốc − 1, xuống = 1 − thấp/gốc, b = max(lên, xuống)."""
     d = cao_thap.join(goc.rename("goc"), how="inner")

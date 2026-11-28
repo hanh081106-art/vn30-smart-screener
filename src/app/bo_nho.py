@@ -1,7 +1,7 @@
 """Bộ nhớ đệm cho các phép tính nặng (điểm nhân tố, kiểm định) - thay cho st.cache_* ở các hàm nặng.
 
 Vì sao không dùng st.cache_data/st.cache_resource:
-- cache_data sao chép toàn bộ kết quả ở mỗi lần gọi (rất chậm với 1.500 mã x 387 phiên);
+- cache_data sao chép toàn bộ kết quả ở mỗi lần gọi (rất chậm với khoảng 400 mã x vài trăm phiên);
 - các hàm cache của Streamlit gắn với phiên trình duyệt (hiện spinner...) nên không gọi an toàn từ luồng nền.
 Ở đây: kết quả giữ trong bộ nhớ của tiến trình (dùng chung mọi người xem, không sao chép), mỗi khóa chỉ tính MỘT lần
 kể cả khi nhiều luồng cùng gọi, có thể lưu xuống đĩa để khởi động lại web không phải tính lại. Khóa gồm "phiên bản dữ

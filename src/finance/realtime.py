@@ -54,13 +54,6 @@ def them_chi_so_so_lenh(q: pd.DataFrame) -> pd.DataFrame:
     return q
 
 
-def doc_trades(conn, tu_ngay: str) -> pd.DataFrame:
-    t = pd.read_sql_query("SELECT * FROM trades WHERE trading_time >= ?", conn, params=[tu_ngay])
-    if not t.empty:
-        t["ts"] = pd.to_datetime(t["trading_time"].str[:23])
-    return t
-
-
 # ---------------- Trạng thái hiện tại ----------------
 def ty_le_thoi_gian_da_qua(bay_gio: datetime) -> float:
     """Tỷ lệ thời gian giao dịch (255 phút/ngày) đã trôi qua tính đến 'bay_gio'."""
@@ -71,48 +64,6 @@ def ty_le_thoi_gian_da_qua(bay_gio: datetime) -> float:
         if bay_gio > bat_dau:
             da_qua += (min(bay_gio, ket_thuc) - bat_dau).total_seconds() / 60
     return min(da_qua / TONG_PHUT_GIAO_DICH, 1.0)
-
-
-def trang_thai_trong_phien(quotes: pd.DataFrame, trades: pd.DataFrame, adtv20: pd.Series,
-                           gia_tham_chieu: pd.Series, bay_gio: datetime) -> pd.DataFrame:
-    """Bảng trạng thái mới nhất của từng mã trong phiên hôm nay."""
-    if quotes.empty and trades.empty:
-        return pd.DataFrame()
-    dong = {}
-    if not quotes.empty:
-        cuoi = quotes.groupby("symbol").tail(1).set_index("symbol")
-        for ma, r in cuoi.iterrows():
-            dong.setdefault(ma, {}).update({"obi": r["obi"], "spread_bps": r["spread_bps"],
-                                            "gia_mua_1": r["bid1"], "gia_ban_1": r["ask1"],
-                                            "cap_nhat_so_lenh": r["ts"]})
-    if not trades.empty:
-        for ma, g in trades.groupby("symbol"):
-            g = g.sort_values("ts")
-            cuoi = g.iloc[-1]
-            kl_mua = g.loc[g["side"] == "B", "quantity"].sum()
-            kl_ban = g.loc[g["side"] == "S", "quantity"].sum()
-            gt_khop = (cuoi["total_volume"] or 0) * (cuoi["avg"] or 0)    # KL lũy kế x giá bình quân
-            dong.setdefault(ma, {}).update({
-                "gia": cuoi["price"], "kl_khop": cuoi["total_volume"], "gt_khop_ty": gt_khop / 1e9,
-                "ty_le_mua_chu_dong": kl_mua / (kl_mua + kl_ban) if (kl_mua + kl_ban) > 0 else np.nan,
-                "cap_nhat_khop": cuoi["ts"]})
-    df = pd.DataFrame.from_dict(dong, orient="index")
-    ty_le = ty_le_thoi_gian_da_qua(bay_gio)
-    if "gia" in df:
-        df["thay_doi_pct"] = (df["gia"] / gia_tham_chieu.reindex(df.index) - 1) * 100
-    if "gt_khop_ty" in df and ty_le > 0:
-        ky_vong = adtv20.reindex(df.index) / 1e9 * ty_le
-        df["nhip_thanh_khoan"] = df["gt_khop_ty"] / ky_vong
-    df.attrs["ty_le_thoi_gian"] = ty_le
-    return df
-
-
-def chuoi_obi_theo_phut(quotes_mot_ma: pd.DataFrame) -> pd.DataFrame:
-    """OBI và giá giữa (mid) cuối mỗi phút của một mã - để vẽ biểu đồ áp lực mua/bán."""
-    if quotes_mot_ma.empty:
-        return quotes_mot_ma
-    s = quotes_mot_ma.set_index("ts")[["obi", "mid"]].resample("1min").last().dropna(how="all")
-    return s.reset_index()
 
 
 # ---------------- Kiểm định H1 ----------------

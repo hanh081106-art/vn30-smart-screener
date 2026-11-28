@@ -349,14 +349,6 @@ def _chon_tim_ma(dm):
         dat_chi_tiet_ma(dm, ma, trang)
 
 
-def mo_neu_chon_dong(ma, khoa, dm, tu_trang):
-    """Bảng chọn dòng (st.dataframe): mở chi tiết mã vừa chọn. Ghi nhớ mã đã mở để quay lại trang không tự mở lần nữa."""
-    if ma and ma in dm.index and st.session_state.get(f"_{khoa}_da_mo") != ma:
-        st.session_state[f"_{khoa}_da_mo"] = ma
-        dat_chi_tiet_ma(dm, ma, tu_trang)
-        st.rerun()
-
-
 # ======================= Dữ liệu ngày =======================
 def dam_bao_co_du_lieu():
     if not config.DB_PATH.exists():
@@ -554,17 +546,6 @@ def trong_phien_moi_nhat(_khoa):
           "rooms": rt.doc_room_moi_nhat(conn, ngay)}
     conn.close()
     return kq
-
-
-@st.cache_data(ttl=8, show_spinner=False)
-def trong_phien_nen(_khoa):
-    """Toàn bộ nến phút trong ngày (cho biểu đồ toàn thị trường)."""
-    conn, ngay = _ngay_trong_phien()
-    if not ngay:
-        return None
-    n = rt.doc_nen_phut(conn, ngay)
-    conn.close()
-    return {"ngay": ngay, "nen": n}
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -3058,14 +3039,6 @@ def bang_du_bao_bam(du, f, dm, khoa, co_nhom=False):
             if st.button("Thu gọn" if het else f"Hiện tất cả {len(f)} mã", key=f"lk_db_het_b_{khoa}"):
                 ss[f"db_het_{khoa}"] = not het
                 st.rerun(scope="fragment")
-
-
-def mo_du_bao_ma(ma, khoa):
-    """Bảng dự báo: chọn một dòng -> mở phần dự báo riêng của mã đó ở đầu trang (nhớ mã đã mở để không mở lại)."""
-    if ma and st.session_state.get(f"_{khoa}_da_mo") != ma:
-        st.session_state[f"_{khoa}_da_mo"] = ma
-        st.session_state["_db_ma_moi"] = ma
-        st.rerun()
 
 
 @st.fragment(run_every=CHU_KY_LAM_MOI)

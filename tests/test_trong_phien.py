@@ -196,7 +196,6 @@ def test_chi_so_nen_ngay_va_tom_tat():
 
 def test_nhap_so_lenh_chi_thay_khi_moi_hon(tmp_path):
     """Logic nhập sổ lệnh cuối phiên: bản trong tệp chỉ thay bản trên máy khi mới hơn."""
-    import sqlite3
     from src.data.intraday import ket_noi_intraday
     may = ket_noi_intraday(tmp_path / "may.db")
     tep = ket_noi_intraday(tmp_path / "tep.db")
