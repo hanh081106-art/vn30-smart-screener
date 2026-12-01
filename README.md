@@ -7,7 +7,7 @@ Nguồn dữ liệu: **SSI FastConnect Data API v3** (REST và WebSocket).
 
 | | |
 |---|---|
-| **Sản phẩm chạy trực tiếp** | https://smart-screener-hose.streamlit.app |
+| **Sản phẩm chạy trực tiếp** | https://smart-screener-hose.streamlit.app (nếu ứng dụng đang nghỉ, bấm "Yes, get this app back up!" và chờ 1–3 phút, xem mục 8.1) |
 | **Ngôn ngữ / nền tảng** | Python 3.10+, Streamlit, pandas, NumPy, SciPy, Plotly, SQLite |
 | **Kiểm thử** | 94 bài kiểm thử tự động (`pytest`) |
 
@@ -292,6 +292,13 @@ Thư mục `logs/` không được đưa lên GitHub.
 Mở https://smart-screener-hose.streamlit.app, không cần cài đặt. Trong giờ giao dịch (09:00–11:30, 13:00–14:45, thứ
 Hai–thứ Sáu), bảng giá và các trang chấm điểm, dự báo tự cập nhật 3 giây/lần. Ngoài giờ, web hiển thị số liệu của
 phiên gần nhất.
+
+> **Khi ứng dụng đang nghỉ:** bản trực tuyến chạy trên Streamlit Community Cloud miễn phí, nên tự chuyển sang chế độ
+> nghỉ sau 12 giờ không có người truy cập. Nếu màn hình hiện "This app has gone to sleep due to inactivity", bấm
+> **"Yes, get this app back up!"** và chờ khoảng 1–3 phút. Sau khi khởi động, thanh trạng thái có thể hiện dòng
+> "Đang cập nhật dữ liệu ngày…" trong vài phút đầu do ứng dụng tự tải bù các phiên còn thiếu; tài khoản đã tạo trước
+> đó bị xóa khi máy chủ khởi động lại (xem mục 11). Nếu không truy cập được bản trực tuyến, chạy sản phẩm trên máy theo
+> mục 8.2.
 
 ### 8.2. Chạy trên máy Windows (không cần biết lập trình)
 
